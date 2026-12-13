@@ -13,10 +13,11 @@
     "windows": [
       {
         "title": "Bolt DM",
-        "width": 1020,
-        "height": 680,
-        "minWidth": 780,
-        "minHeight": 500,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 640,
+        "center": true,
         "resizable": true
       }
     ],

@@ -1,218 +1,609 @@
-import React, { useState } from "react";
-import { Check, FolderOpen, RotateCcw } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Icon } from "./Icon";
 import { api } from "../services/tauriApi";
 import type { AppSettings, CloseBehavior } from "../types/download";
 
 interface Props {
   settings: AppSettings;
+  bridgeOk: boolean;
   onSave: (next: AppSettings) => Promise<void>;
 }
 
-const DEFAULT_UA = "BoltDM/0.1 (Multi-Part Downloader)";
+const THREAD_OPTIONS = [4, 8, 16, 32] as const;
 
-export const SettingsPage: React.FC<Props> = ({ settings, onSave }) => {
+const Toggle: React.FC<{
+  checked: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}> = ({ checked, label, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    onClick={() => onChange(!checked)}
+    className={`w-10 h-5 border flex items-center p-0.5 shrink-0 transition-colors duration-state-change ease-state-change ${
+      checked
+        ? "bg-primary-container border-primary justify-end"
+        : "bg-canvas border-border justify-start"
+    }`}
+  >
+    <span className={`w-3.5 h-3.5 block ${checked ? "bg-primary" : "bg-on-surface-muted"}`} />
+  </button>
+);
+
+export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  // TODO(unwired): local placeholder state for controls not yet backed by AppSettings
+  const [clipboardMonitor, setClipboardMonitor] = useState(true);
+  const [completionNotify, setCompletionNotify] = useState(false);
+  const [minChunkSize, setMinChunkSize] = useState("4 MB");
+  const [workStealing, setWorkStealing] = useState(true);
+  const [tempDir, setTempDir] = useState(`${settings.default_save_dir}\\.bolt-parts\\`);
+  const [autoCategorize, setAutoCategorize] = useState(true);
+  const [autoVerifySha, setAutoVerifySha] = useState(true);
+  const [interceptExts, setInterceptExts] = useState(
+    "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, exe, dmg, bin, pdf"
+  );
+  const [minCaptureSize, setMinCaptureSize] = useState("2.0 MB");
+  const [schedStart, setSchedStart] = useState("02:00");
+  const [schedEnd, setSchedEnd] = useState("06:00");
+  const [onQueueComplete, setOnQueueComplete] = useState("Verify Checksums & Notify");
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const update = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
     setSavedToast(false);
   };
 
-  const handleBrowse = async () => {
+  const handleBrowseSaveDir = async () => {
     const picked = await api.pickFolder(draft.default_save_dir);
     if (picked) update("default_save_dir", picked);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleDiscard = () => {
+    setDraft(settings);
+    setSavedToast(false);
+  };
+
+  const handleApply = async () => {
     setSaving(true);
     try {
       await onSave({
         ...draft,
         default_save_dir: draft.default_save_dir.trim(),
-        user_agent: draft.user_agent.trim() || DEFAULT_UA,
       });
       setSavedToast(true);
-      setTimeout(() => setSavedToast(false), 2200);
+      setTimeout(() => setSavedToast(false), 2500);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <form className="settings-page" onSubmit={handleSave}>
-      {/* General & Startup */}
-      <section className="settings-card">
-        <h3>General & Startup</h3>
-
-        <label className="toggle-row">
-          <div>
-            <div className="setting-title">Launch Bolt DM on Windows startup</div>
-            <div className="setting-desc">
-              Automatically start in the background when you sign in to Windows.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={draft.launch_on_startup}
-            onChange={(e) => update("launch_on_startup", e.target.checked)}
-          />
-        </label>
-
-        <label className="toggle-row">
-          <div>
-            <div className="setting-title">Start minimized to system tray</div>
-            <div className="setting-desc">
-              Keep the main window hidden on launch; open it anytime from the tray icon.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={draft.start_minimized}
-            onChange={(e) => update("start_minimized", e.target.checked)}
-          />
-        </label>
-
-        <label className="toggle-row">
-          <div>
-            <div className="setting-title">Auto-resume unfinished downloads</div>
-            <div className="setting-desc">
-              Automatically continue paused downloads when Bolt DM starts.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={draft.auto_resume_on_start}
-            onChange={(e) => update("auto_resume_on_start", e.target.checked)}
-          />
-        </label>
-
-        <div className="field">
-          <span className="setting-title">When clicking the Close (X) button</span>
-          <div className="segmented">
-            {(
-              [
-                { value: "minimize_to_tray", label: "Minimize to Tray (run in background)" },
-                { value: "exit", label: "Exit App Completely" },
-              ] as { value: CloseBehavior; label: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`seg-btn ${draft.close_behavior === opt.value ? "active" : ""}`}
-                onClick={() => update("close_behavior", opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Downloads & Performance */}
-      <section className="settings-card">
-        <h3>Downloads & Performance</h3>
-
-        <label className="field">
-          <span className="setting-title">Default Download Folder</span>
-          <div className="input-row">
-            <input
-              type="text"
-              value={draft.default_save_dir}
-              onChange={(e) => update("default_save_dir", e.target.value)}
-            />
-            <button type="button" className="btn-secondary" onClick={handleBrowse}>
-              <FolderOpen size={15} /> Browse
-            </button>
-          </div>
-        </label>
-
-        <div className="grid-2">
-          <label className="field">
-            <span className="setting-title">
-              Default Connections ({draft.default_connections})
-            </span>
-            <input
-              type="range"
-              min={1}
-              max={32}
-              value={draft.default_connections}
-              onChange={(e) => update("default_connections", Number(e.target.value))}
-            />
-            <span className="setting-desc">Sweet spot: 8–16 parallel streams per file.</span>
-          </label>
-
-          <label className="field">
-            <span className="setting-title">
-              Max Concurrent Downloads ({draft.max_concurrent_downloads})
-            </span>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={draft.max_concurrent_downloads}
-              onChange={(e) =>
-                update("max_concurrent_downloads", Number(e.target.value))
-              }
-            />
-            <span className="setting-desc">Extra downloads stay queued until a slot opens.</span>
-          </label>
-        </div>
-
-        <label className="field">
-          <span className="setting-title">Global Speed Limit (KB/s, 0 = Unlimited)</span>
-          <input
-            type="number"
-            min={0}
-            step={256}
-            value={draft.speed_limit_kbps}
-            onChange={(e) =>
-              update("speed_limit_kbps", Math.max(0, Number(e.target.value) || 0))
-            }
-          />
-          <span className="setting-desc">
-            {draft.speed_limit_kbps === 0
-              ? "Unlimited — full bandwidth."
-              : `Capped at ${(draft.speed_limit_kbps / 1024).toFixed(2)} MB/s per active download.`}
+    <div className="flex-1 flex flex-col min-w-0 min-h-0">
+      {/* Settings Top Sub-header */}
+      <div className="h-12 px-6 bg-surface border-b border-border flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3">
+          <h1 className="font-title text-title-lg text-on-surface">
+            Preferences &amp; Engine Configuration
+          </h1>
+          <span className="font-mono text-mono-sm text-on-surface-subtle border border-border px-2 py-0.5">
+            v0.1.0-x64
           </span>
-        </label>
-      </section>
-
-      {/* Network */}
-      <section className="settings-card">
-        <h3>Network</h3>
-        <label className="field">
-          <span className="setting-title">User-Agent</span>
-          <div className="input-row">
-            <input
-              type="text"
-              value={draft.user_agent}
-              onChange={(e) => update("user_agent", e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => update("user_agent", DEFAULT_UA)}
-              title="Reset to default"
-            >
-              <RotateCcw size={15} /> Reset
-            </button>
-          </div>
-        </label>
-      </section>
-
-      <div className="settings-actions">
-        {savedToast && (
-          <span className="saved-pill">
-            <Check size={14} /> Settings saved
-          </span>
-        )}
-        <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? "Saving..." : "Save Settings"}
-        </button>
+        </div>
+        <div className="flex items-center gap-2">
+          {savedToast && (
+            <span className="font-mono text-mono-sm text-success">Configuration saved</span>
+          )}
+          <button
+            type="button"
+            onClick={handleDiscard}
+            className="inline-flex items-center justify-center h-8 px-3 bg-canvas text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="font-label text-label-md">Discard Changes</span>
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleApply}
+            className="inline-flex items-center justify-center h-8 px-3 bg-primary text-on-primary border border-primary hover:opacity-90 disabled:opacity-50 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+          >
+            <span className="font-label text-label-md">
+              {saving ? "Applying..." : "Apply Configuration"}
+            </span>
+          </button>
+        </div>
       </div>
-    </form>
+
+      {/* Scrollable Settings Grid */}
+      <div className="flex-1 overflow-y-auto p-6 min-h-0">
+        <div className="max-w-5xl grid grid-cols-12 gap-6">
+          {/* Section 0: General & Startup */}
+          <section className="col-span-12 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="power_settings_new" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">General &amp; Startup</h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle">
+                System Tray • Daemon
+              </span>
+            </header>
+
+            <div className="grid grid-cols-2 divide-x divide-border">
+              <div className="divide-y divide-border">
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Launch at System Startup
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Start Bolt DM background daemon minimized to tray
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={draft.launch_on_startup}
+                    label="Launch at System Startup"
+                    onChange={(v) => update("launch_on_startup", v)}
+                  />
+                </div>
+
+                {/* TODO(unwired): Clipboard URL Monitoring */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Clipboard URL Monitoring
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Prompt or auto-queue when valid download URLs are copied
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={clipboardMonitor}
+                    label="Clipboard URL Monitoring"
+                    onChange={setClipboardMonitor}
+                  />
+                </div>
+              </div>
+
+              <div className="divide-y divide-border">
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      On Window Close
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Behavior when clicking the main window close button
+                    </span>
+                  </div>
+                  <select
+                    aria-label="On window close behavior"
+                    value={draft.close_behavior}
+                    onChange={(e) => update("close_behavior", e.target.value as CloseBehavior)}
+                    className="h-8 px-2 bg-canvas text-on-surface font-label text-label-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                  >
+                    <option value="minimize_to_tray">Minimize to Tray</option>
+                    <option value="exit">Exit Bolt DM</option>
+                  </select>
+                </div>
+
+                {/* TODO(unwired): Completion Notifications */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Completion Notifications
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Show OS toast on transfer finish or checksum failure
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={completionNotify}
+                    label="Completion Notifications"
+                    onChange={setCompletionNotify}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 1: Connection & Multi-Threading */}
+          <section className="col-span-6 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="hub" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Connection &amp; Multi-Threading
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle">HTTP/2 • TCP</span>
+            </header>
+
+            <div className="divide-y divide-border">
+              {/* Max Threads per Download */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Max Threads per Download
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Parallel byte-range streams opened per file
+                  </span>
+                </div>
+                <div
+                  className="inline-flex border border-border bg-canvas shrink-0"
+                  role="group"
+                  aria-label="Max threads per download"
+                >
+                  {THREAD_OPTIONS.map((n, idx) => {
+                    const active = draft.default_connections === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => update("default_connections", n)}
+                        className={`h-7 px-2.5 font-mono text-mono-sm transition-colors duration-state-change ease-state-change ${
+                          idx < THREAD_OPTIONS.length - 1 ? "border-r border-border" : ""
+                        } ${
+                          active
+                            ? "bg-primary-container text-primary"
+                            : "text-on-surface-muted hover:bg-surface-hover"
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Concurrent Active Transfers */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Concurrent Active Transfers
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Maximum simultaneous files in Main Queue
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={draft.max_concurrent_downloads}
+                  onChange={(e) =>
+                    update(
+                      "max_concurrent_downloads",
+                      Math.min(10, Math.max(1, Number(e.target.value) || 1))
+                    )
+                  }
+                  aria-label="Concurrent active transfers"
+                  className="w-20 h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md text-right border border-border focus:outline-none focus:border-primary focus:ring-0 tabular-nums"
+                />
+              </div>
+
+              {/* TODO(unwired): Minimum Chunk Size */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Minimum Chunk Size
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Threshold before splitting into parallel segments
+                  </span>
+                </div>
+                <select
+                  aria-label="Minimum chunk size"
+                  value={minChunkSize}
+                  onChange={(e) => setMinChunkSize(e.target.value)}
+                  className="h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                >
+                  <option>2 MB</option>
+                  <option>4 MB</option>
+                  <option>8 MB</option>
+                  <option>16 MB</option>
+                </select>
+              </div>
+
+              {/* TODO(unwired): Dynamic Segment Work-Stealing */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Dynamic Segment Work-Stealing
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Reassign finished threads to slower byte ranges
+                  </span>
+                </div>
+                <Toggle
+                  checked={workStealing}
+                  label="Dynamic Segment Work-Stealing"
+                  onChange={setWorkStealing}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 2: Storage & Verification */}
+          <section className="col-span-6 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="hard_drive" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Storage &amp; Verification
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                -- GB Free
+              </span>
+            </header>
+
+            <div className="divide-y divide-border">
+              {/* Default Save Directory */}
+              <div className="p-4 flex flex-col gap-2">
+                <label
+                  className="font-label text-label-md text-on-surface"
+                  htmlFor="input-save-dir"
+                >
+                  Default Save Directory
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="input-save-dir"
+                    type="text"
+                    value={draft.default_save_dir}
+                    onChange={(e) => update("default_save_dir", e.target.value)}
+                    className="flex-1 h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBrowseSaveDir}
+                    className="h-8 px-3 bg-canvas text-on-surface border border-border hover:bg-surface-hover font-label text-label-md shrink-0"
+                  >
+                    Browse
+                  </button>
+                </div>
+              </div>
+
+              {/* TODO(unwired): Temporary Segment Buffer */}
+              <div className="p-4 flex flex-col gap-2">
+                <label
+                  className="font-label text-label-md text-on-surface"
+                  htmlFor="input-temp-dir"
+                >
+                  Temporary Segment Buffer
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="input-temp-dir"
+                    type="text"
+                    value={tempDir}
+                    onChange={(e) => setTempDir(e.target.value)}
+                    className="flex-1 h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                  />
+                  <button
+                    type="button"
+                    className="h-8 px-3 bg-canvas text-on-surface border border-border hover:bg-surface-hover font-label text-label-md shrink-0"
+                  >
+                    Browse
+                  </button>
+                </div>
+              </div>
+
+              {/* TODO(unwired): Auto-Categorize Subfolders */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Auto-Categorize Subfolders
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Route ISO, Archives, Video, and Software automatically
+                  </span>
+                </div>
+                <Toggle
+                  checked={autoCategorize}
+                  label="Auto-Categorize Subfolders"
+                  onChange={setAutoCategorize}
+                />
+              </div>
+
+              {/* TODO(unwired): Auto-Verify SHA-256 Checksum */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Auto-Verify SHA-256 Checksum
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Compute digest on completion when header hash exists
+                  </span>
+                </div>
+                <Toggle
+                  checked={autoVerifySha}
+                  label="Auto-Verify SHA-256 Checksum"
+                  onChange={setAutoVerifySha}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: Browser Integration */}
+          <section className="col-span-6 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon
+                  name="extension"
+                  className={`text-sm ${bridgeOk ? "text-success" : "text-error"}`}
+                />
+                <h2 className="font-title text-title-md text-on-surface">Browser Integration</h2>
+              </div>
+              <span
+                role="status"
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 border ${
+                  bridgeOk
+                    ? "bg-success-container border-success text-on-success-container"
+                    : "bg-error-container border-error text-on-error-container"
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 ${bridgeOk ? "bg-success" : "bg-error"}`}
+                  aria-hidden="true"
+                />
+                <span className="font-label text-label-sm uppercase">
+                  {bridgeOk ? "Bridge Active" : "Bridge Offline"}
+                </span>
+              </span>
+            </header>
+
+            <div className="divide-y divide-border">
+              {/* TODO(unwired): Intercept File Extensions */}
+              <div className="p-4 flex flex-col gap-2">
+                <label
+                  className="font-label text-label-md text-on-surface"
+                  htmlFor="input-extensions"
+                >
+                  Intercept File Extensions
+                </label>
+                <input
+                  id="input-extensions"
+                  type="text"
+                  value={interceptExts}
+                  onChange={(e) => setInterceptExts(e.target.value)}
+                  className="w-full h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                />
+                <span className="font-body text-body-sm text-on-surface-muted">
+                  Comma-separated suffixes captured from Chrome, Edge, and Firefox
+                </span>
+              </div>
+
+              {/* TODO(unwired): Minimum Capture Size */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Minimum Capture Size
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Ignore small browser assets below threshold
+                  </span>
+                </div>
+                <select
+                  aria-label="Minimum capture size"
+                  value={minCaptureSize}
+                  onChange={(e) => setMinCaptureSize(e.target.value)}
+                  className="h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                >
+                  <option>512 KB</option>
+                  <option>1.0 MB</option>
+                  <option>2.0 MB</option>
+                  <option>10.0 MB</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4: Scheduler & Automation */}
+          <section className="col-span-6 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="nights_stay" className="text-sm text-warning" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Scheduler &amp; Automation
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                {schedStart} – {schedEnd}
+              </span>
+            </header>
+
+            <div className="divide-y divide-border">
+              {/* TODO(unwired): Nightly Queue Window */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Nightly Queue Window
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Start scheduled batch transfers automatically
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="text"
+                    value={schedStart}
+                    onChange={(e) => setSchedStart(e.target.value)}
+                    aria-label="Schedule start time"
+                    className="w-16 h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md text-center border border-border focus:outline-none focus:border-primary focus:ring-0 tabular-nums"
+                  />
+                  <span className="font-mono text-mono-sm text-on-surface-muted">to</span>
+                  <input
+                    type="text"
+                    value={schedEnd}
+                    onChange={(e) => setSchedEnd(e.target.value)}
+                    aria-label="Schedule end time"
+                    className="w-16 h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md text-center border border-border focus:outline-none focus:border-primary focus:ring-0 tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* TODO(unwired): On Queue Completion */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    On Queue Completion
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Post-transfer system action for Nightly Schedule
+                  </span>
+                </div>
+                <select
+                  aria-label="On queue completion action"
+                  value={onQueueComplete}
+                  onChange={(e) => setOnQueueComplete(e.target.value)}
+                  className="h-8 px-2 bg-canvas text-on-surface font-label text-label-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                >
+                  <option>Verify Checksums &amp; Notify</option>
+                  <option>Run Post-Download Script</option>
+                  <option>Put System to Sleep</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 5: Reset & Maintenance (TODO: unwired) */}
+          <section className="col-span-12 bg-surface border border-border p-4 flex items-center justify-between gap-4">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-label text-label-md text-error">
+                Reset &amp; Maintenance
+              </span>
+              <span className="font-body text-body-sm text-on-surface-muted">
+                Purge completed transfer logs or restore factory engine defaults without deleting
+                downloaded files.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                className="h-8 px-3 bg-canvas text-on-surface border border-border hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change ease-state-change"
+              >
+                Purge History
+              </button>
+              <button
+                type="button"
+                className="h-8 px-3 bg-error-container text-on-error-container border border-error hover:opacity-90 font-label text-label-md transition-opacity duration-state-change ease-state-change"
+              >
+                Reset Defaults
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
   );
 };
