@@ -1,0 +1,55 @@
+pub mod downloader;
+pub mod probe;
+
+use crate::models::{AppSettings, DownloadStatus, DownloadTask};
+use crate::storage;
+use reqwest::Client;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+pub struct DownloadManager {
+    pub tasks: Arc<Mutex<Vec<DownloadTask>>>,
+    pub tokens: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub settings: Arc<Mutex<AppSettings>>,
+    pub client: Client,
+}
+
+impl DownloadManager {
+    pub fn new() -> Self {
+        let settings = storage::load_settings();
+        let mut tasks = storage::load_tasks();
+
+        // Any task that was mid-download when the app closed becomes Paused
+        for t in &mut tasks {
+            if matches!(
+                t.status,
+                DownloadStatus::Downloading | DownloadStatus::Probing | DownloadStatus::Merging
+            ) {
+                t.status = DownloadStatus::Paused;
+                t.speed_bps = 0;
+            }
+        }
+
+        let client = Client::builder()
+            .user_agent(&settings.user_agent)
+            .tcp_nodelay(true)
+            .http2_adaptive_window(true)
+            .pool_max_idle_per_host(32)
+            .build()
+            .expect("Failed to build HTTP client");
+
+        Self {
+            tasks: Arc::new(Mutex::new(tasks)),
+            tokens: Arc::new(Mutex::new(HashMap::new())),
+            settings: Arc::new(Mutex::new(settings)),
+            client,
+        }
+    }
+
+    pub async fn persist(&self) {
+        let guard = self.tasks.lock().await;
+        storage::save_tasks(&guard);
+    }
+}

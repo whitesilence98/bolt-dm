@@ -1,0 +1,29 @@
+[package]
+name = "bolt-dm"
+version = "0.1.0"
+description = "Extensible multi-connection desktop download manager"
+authors = ["Personal"]
+edition = "2021"
+
+[lib]
+name = "bolt_dm_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", features = ["stream", "rustls-tls", "http2"], default-features = false }
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+dirs = "5"
+chrono = { version = "0.4", features = ["serde"] }
+url = "2"

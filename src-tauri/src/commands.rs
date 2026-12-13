@@ -1,0 +1,225 @@
+use crate::engine::downloader::{part_file_for, spawn_download};
+use crate::engine::probe::sanitize_filename;
+use crate::engine::DownloadManager;
+use crate::models::{AddDownloadRequest, AppSettings, DownloadStatus, DownloadTask, ProgressPayload};
+use crate::storage;
+use chrono::Utc;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_autostart::ManagerExt;
+use uuid::Uuid;
+
+#[tauri::command]
+pub async fn list_downloads(manager: State<'_, Arc<DownloadManager>>) -> Result<Vec<DownloadTask>, String> {
+    let tasks = manager.tasks.lock().await;
+    Ok(tasks.clone())
+}
+
+#[tauri::command]
+pub async fn add_download(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+    req: AddDownloadRequest,
+) -> Result<DownloadTask, String> {
+    let url = req.url.trim().to_string();
+    if url.is_empty() {
+        return Err("URL cannot be empty".to_string());
+    }
+
+    let settings = manager.settings.lock().await.clone();
+    let save_dir = req
+        .save_dir
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(settings.default_save_dir);
+    let connections = req
+        .connections
+        .unwrap_or(settings.default_connections)
+        .clamp(1, 32);
+    let filename = req
+        .filename
+        .map(|f| sanitize_filename(&f))
+        .unwrap_or_default();
+
+    let task = DownloadTask {
+        id: Uuid::new_v4().to_string(),
+        url,
+        filename,
+        save_dir,
+        total_size: None,
+        downloaded: 0,
+        speed_bps: 0,
+        connections,
+        supports_range: false,
+        status: DownloadStatus::Queued,
+        error: None,
+        segments: Vec::new(),
+        headers: req.headers.unwrap_or_default(),
+        created_at: Utc::now().to_rfc3339(),
+    };
+
+    {
+        let mut tasks = manager.tasks.lock().await;
+        tasks.insert(0, task.clone());
+    }
+    manager.persist().await;
+
+    spawn_download(app, manager.inner().clone(), task.id.clone());
+    Ok(task)
+}
+
+#[tauri::command]
+pub async fn pause_download(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+    id: String,
+) -> Result<(), String> {
+    if let Some(tok) = manager.tokens.lock().await.get(&id) {
+        tok.cancel();
+    }
+
+    {
+        let mut tasks = manager.tasks.lock().await;
+        if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
+            t.status = DownloadStatus::Paused;
+            t.speed_bps = 0;
+            let _ = app.emit("download-progress", ProgressPayload { task: t.clone() });
+        }
+    }
+    manager.persist().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resume_download(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+    id: String,
+) -> Result<(), String> {
+    let exists = {
+        let tasks = manager.tasks.lock().await;
+        tasks.iter().any(|t| t.id == id)
+    };
+    if !exists {
+        return Err("Task not found".to_string());
+    }
+
+    spawn_download(app, manager.inner().clone(), id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_download(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+    id: String,
+) -> Result<(), String> {
+    if let Some(tok) = manager.tokens.lock().await.get(&id) {
+        tok.cancel();
+    }
+
+    let part_path = {
+        let mut tasks = manager.tasks.lock().await;
+        if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
+            t.status = DownloadStatus::Cancelled;
+            t.speed_bps = 0;
+            let _ = app.emit("download-progress", ProgressPayload { task: t.clone() });
+            Some(part_file_for(&t.save_dir, &t.filename))
+        } else {
+            None
+        }
+    };
+
+    if let Some(path) = part_path {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+
+    manager.persist().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_download(
+    manager: State<'_, Arc<DownloadManager>>,
+    id: String,
+) -> Result<(), String> {
+    if let Some(tok) = manager.tokens.lock().await.get(&id) {
+        tok.cancel();
+    }
+
+    let part_path = {
+        let mut tasks = manager.tasks.lock().await;
+        let path = tasks
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| part_file_for(&t.save_dir, &t.filename));
+        tasks.retain(|t| t.id != id);
+        path
+    };
+
+    if let Some(path) = part_path {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+
+    manager.persist().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pause_all_downloads(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+) -> Result<(), String> {
+    pause_all_internal(&app, manager.inner()).await;
+    Ok(())
+}
+
+pub async fn pause_all_internal(app: &AppHandle, manager: &Arc<DownloadManager>) {
+    {
+        let tokens = manager.tokens.lock().await;
+        for tok in tokens.values() {
+            tok.cancel();
+        }
+    }
+    {
+        let mut tasks = manager.tasks.lock().await;
+        for t in tasks.iter_mut() {
+            if matches!(
+                t.status,
+                DownloadStatus::Queued | DownloadStatus::Probing | DownloadStatus::Downloading
+            ) {
+                t.status = DownloadStatus::Paused;
+                t.speed_bps = 0;
+                let _ = app.emit("download-progress", ProgressPayload { task: t.clone() });
+            }
+        }
+    }
+    manager.persist().await;
+}
+
+#[tauri::command]
+pub async fn get_settings(manager: State<'_, Arc<DownloadManager>>) -> Result<AppSettings, String> {
+    Ok(manager.settings.lock().await.clone())
+}
+
+#[tauri::command]
+pub async fn update_settings(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+    mut settings: AppSettings,
+) -> Result<AppSettings, String> {
+    settings.default_connections = settings.default_connections.clamp(1, 32);
+    settings.max_concurrent_downloads = settings.max_concurrent_downloads.clamp(1, 10);
+
+    // Sync Windows autostart registry entry
+    let autolaunch = app.autolaunch();
+    if settings.launch_on_startup {
+        let _ = autolaunch.enable();
+    } else {
+        let _ = autolaunch.disable();
+    }
+
+    let mut current = manager.settings.lock().await;
+    *current = settings.clone();
+    storage::save_settings(&current);
+    Ok(settings)
+}
