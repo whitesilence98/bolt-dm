@@ -1,3 +1,4 @@
+use crate::engine::category::classify_filename;
 use crate::engine::probe::{build_headers, probe_url};
 use crate::engine::DownloadManager;
 use crate::models::{DownloadStatus, DownloadTask, ProgressPayload, SegmentState};
@@ -99,8 +100,23 @@ impl SharedJobState {
 }
 
 pub fn part_file_for(save_dir: &str, filename: &str) -> PathBuf {
-    Path::new(save_dir).join(format!("{filename}.boltpart"))
+    Path::new(save_dir)
+        .join(".bolt-parts")
+        .join(format!("{filename}.boltpart"))
 }
+
+#[cfg(windows)]
+fn hide_dir(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let _ = std::process::Command::new("attrib")
+        .args(["+h", &path.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+}
+
+#[cfg(not(windows))]
+fn hide_dir(_path: &Path) {}
 
 fn emit_task(app: &AppHandle, task: &DownloadTask) {
     let _ = app.emit("download-progress", ProgressPayload { task: task.clone() });
@@ -212,6 +228,20 @@ async fn run_download(
             task.filename = probe.suggested_filename;
         }
 
+        let (cat_key, subfolder) = classify_filename(&task.filename);
+        task.category = cat_key.to_string();
+
+        let (auto_cat, default_dir) = {
+            let s = manager.settings.lock().await;
+            (s.auto_categorize, s.default_save_dir.clone())
+        };
+        if auto_cat && !task.custom_save_dir {
+            task.save_dir = Path::new(&default_dir)
+                .join(subfolder)
+                .to_string_lossy()
+                .to_string();
+        }
+
         if let Some(total) = task.total_size {
             if task.supports_range && total >= MIN_MULTIPART_SIZE && task.connections > 1 {
                 let n = task.connections as u64;
@@ -266,8 +296,12 @@ async fn run_download(
         return download_single_stream(app, manager, task, token).await;
     };
 
-    // 4. Pre-allocate .boltpart file for zero-merge direct offset writes
+    // 4. Pre-allocate hidden .bolt-parts\<filename>.boltpart for zero-merge direct offset writes
     let part_path = part_file_for(&task.save_dir, &task.filename);
+    if let Some(parts_dir) = part_path.parent() {
+        let _ = fs::create_dir_all(parts_dir).await;
+        hide_dir(parts_dir);
+    }
     let shared_file = {
         let p = part_path.clone();
         tokio::task::spawn_blocking(move || -> Result<File, String> {

@@ -27,10 +27,12 @@ pub async fn add_download(
     }
 
     let settings = manager.settings.lock().await.clone();
-    let save_dir = req
-        .save_dir
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(settings.default_save_dir);
+    let custom_dir = req.save_dir.filter(|s| !s.trim().is_empty());
+    let custom_save_dir = custom_dir
+        .as_deref()
+        .map(|d| !d.eq_ignore_ascii_case(settings.default_save_dir.trim()))
+        .unwrap_or(false);
+    let save_dir = custom_dir.unwrap_or(settings.default_save_dir);
     let connections = req
         .connections
         .unwrap_or(settings.default_connections)
@@ -39,6 +41,13 @@ pub async fn add_download(
         .filename
         .map(|f| sanitize_filename(&f))
         .unwrap_or_default();
+    let category = if filename.is_empty() {
+        String::new()
+    } else {
+        crate::engine::category::classify_filename(&filename)
+            .0
+            .to_string()
+    };
 
     let task = DownloadTask {
         id: Uuid::new_v4().to_string(),
@@ -55,6 +64,8 @@ pub async fn add_download(
         segments: Vec::new(),
         headers: req.headers.unwrap_or_default(),
         created_at: Utc::now().to_rfc3339(),
+        category,
+        custom_save_dir,
     };
 
     {
@@ -221,5 +232,8 @@ pub async fn update_settings(
     let mut current = manager.settings.lock().await;
     *current = settings.clone();
     storage::save_settings(&current);
+    if settings.auto_categorize {
+        crate::engine::category::ensure_category_tree(&settings.default_save_dir);
+    }
     Ok(settings)
 }

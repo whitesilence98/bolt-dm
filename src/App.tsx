@@ -1,12 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { Inspector } from "./components/Inspector";
+import { NotificationDrawer } from "./components/NotificationDrawer";
+import { NotificationToasts } from "./components/NotificationToasts";
 import { SettingsPage } from "./components/SettingsPage";
-import { Sidebar, type Counts, type View } from "./components/Sidebar";
+import { Sidebar, type CategoryKey, type Counts, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { TransferTable } from "./components/TransferTable";
+import { useNotifications } from "./hooks/useNotifications";
 import { api } from "./services/tauriApi";
-import type { AddDownloadRequest, AppSettings, DownloadTask } from "./types/download";
+import type {
+  AddDownloadRequest,
+  AppSettings,
+  DownloadStatus,
+  DownloadTask,
+} from "./types/download";
+import type { AppNotification, NotificationActionType } from "./types/notification";
 import { formatSize } from "./utils/format";
 
 const APP_NAME = "Bolt DM";
@@ -32,18 +41,170 @@ export const App: React.FC = () => {
   const [omniErr, setOmniErr] = useState(false);
   const [bridgeOk, setBridgeOk] = useState(false);
   const [history, setHistory] = useState<History>({ total: [], byId: {} });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const {
+    events,
+    toasts,
+    unreadCount,
+    pushNotification,
+    dismissToast,
+    markRead,
+    markAllRead,
+    clearLog,
+  } = useNotifications();
 
   const omniRef = useRef<HTMLInputElement>(null);
   const tasksRef = useRef<DownloadTask[]>([]);
   tasksRef.current = tasks;
+  const settingsRef = useRef<AppSettings | null>(null);
+  settingsRef.current = settings;
+  const prevStatusRef = useRef<Map<string, DownloadStatus>>(new Map());
+  const localAddedIdsRef = useRef<Set<string>>(new Set());
+  const prevBridgeRef = useRef<boolean | null>(null);
 
   // Initial load + live progress events
   useEffect(() => {
-    api.listDownloads().then(setTasks).catch(console.error);
+    api
+      .listDownloads()
+      .then((list) => {
+        const map = new Map<string, DownloadStatus>();
+        for (const t of list) map.set(t.id, t.status);
+        prevStatusRef.current = map;
+        setTasks(list);
+      })
+      .catch(console.error);
     api.getSettings().then(setSettings).catch(console.error);
 
     let unlisten: (() => void) | undefined;
     api.onProgress((updated) => {
+      const prevStatus = prevStatusRef.current.get(updated.id);
+      prevStatusRef.current.set(updated.id, updated.status);
+
+      const s = settingsRef.current;
+      const prefs = {
+        os: s?.notify_os ?? true,
+        sound: s?.notify_sound ?? true,
+      };
+
+      if (prevStatus === undefined) {
+        const isLocal = localAddedIdsRef.current.has(updated.id);
+        let host = "";
+        try {
+          host = new URL(updated.url).hostname;
+        } catch {
+          host = "";
+        }
+        const sizeLabel = updated.total_size ? formatSize(updated.total_size) : "Probing size";
+        pushNotification(
+          {
+            category: "transfer",
+            tone: "primary",
+            badge: isLocal ? "Download Started" : "Chrome Extension • Added",
+            title: updated.filename,
+            meta: `${sizeLabel}${host ? ` • ${isLocal ? host : `Intercepted from ${host}`}` : ""} • ${updated.connections}T`,
+            logMeta: `${host ? `${host} • ` : ""}${sizeLabel} • ${updated.connections}T`,
+            taskId: updated.id,
+            url: updated.url,
+            actions: [
+              { label: "View in Queue", type: "view_in_queue", variant: "primary" },
+              { label: "Pause", type: "pause", variant: "secondary" },
+            ],
+            logAction: {
+              type: "view_in_queue",
+              icon: "open_in_new",
+              label: "View in queue",
+              tone: "primary",
+            },
+          },
+          { showToast: true, prefs: { os: false, sound: false } }
+        );
+      } else if (prevStatus !== updated.status) {
+        const filePath = `${updated.save_dir}\\${updated.filename}`;
+        if (updated.status === "completed") {
+          const sizeLabel = formatSize(updated.total_size ?? updated.downloaded);
+          pushNotification(
+            {
+              category: "transfer",
+              tone: "success",
+              badge: "Transfer Complete",
+              title: updated.filename,
+              meta: `${sizeLabel} • ${updated.save_dir}`,
+              logMeta: `${sizeLabel} • ${updated.save_dir}`,
+              taskId: updated.id,
+              filePath,
+              url: updated.url,
+              actions: [
+                { label: "Open Folder", type: "open_folder", variant: "success" },
+                { label: "Copy Link", type: "copy_link", variant: "secondary" },
+              ],
+              logAction: {
+                type: "open_folder",
+                icon: "folder_open",
+                label: "Open folder",
+                tone: "muted",
+              },
+            },
+            { showToast: s?.notify_on_complete ?? true, prefs }
+          );
+        } else if (updated.status === "error") {
+          const errText = updated.error ?? "Transfer failed";
+          pushNotification(
+            {
+              category: "error",
+              tone: "error",
+              badge: "Transfer Failed",
+              title: updated.filename,
+              meta: `${errText} • ${updated.connections}T aborted`,
+              logMeta: `${errText} • ${updated.connections}T aborted`,
+              taskId: updated.id,
+              url: updated.url,
+              actions: [
+                { label: "Retry", type: "retry", variant: "error" },
+                { label: "Copy Link", type: "copy_link", variant: "secondary" },
+              ],
+              logAction: {
+                type: "retry",
+                icon: "refresh",
+                label: "Retry download",
+                tone: "primary",
+              },
+            },
+            { showToast: s?.notify_on_error ?? true, prefs }
+          );
+        } else if (updated.status === "paused") {
+          const progressLabel = updated.total_size
+            ? `${formatSize(updated.downloaded)} / ${formatSize(updated.total_size)}`
+            : formatSize(updated.downloaded);
+          pushNotification(
+            {
+              category: "transfer",
+              tone: "warning",
+              badge: "Transfer Paused",
+              title: updated.filename,
+              meta: `${progressLabel} • Paused`,
+              logMeta: `${progressLabel} • Paused`,
+              taskId: updated.id,
+              url: updated.url,
+              actions: [
+                { label: "Resume", type: "resume", variant: "warning" },
+                { label: "View in Queue", type: "view_in_queue", variant: "secondary" },
+              ],
+              logAction: {
+                type: "resume",
+                icon: "play_arrow",
+                label: "Resume download",
+                tone: "primary",
+              },
+            },
+            {
+              showToast: s?.notify_on_paused ?? false,
+              prefs: { os: false, sound: false },
+            }
+          );
+        }
+      }
+
       setTasks((prev) => {
         const idx = prev.findIndex((t) => t.id === updated.id);
         if (idx === -1) return [updated, ...prev];
@@ -58,7 +219,7 @@ export const App: React.FC = () => {
     return () => {
       if (unlisten) unlisten();
     };
-  }, []);
+  }, [pushNotification]);
 
   // 1 Hz throughput sampler (aggregate sparkline + per-transfer 60s graph)
   useEffect(() => {
@@ -89,9 +250,59 @@ export const App: React.FC = () => {
       const to = setTimeout(() => ctrl.abort(), 800);
       try {
         const res = await fetch(BRIDGE_HEALTH, { signal: ctrl.signal });
-        if (!stopped) setBridgeOk(res.ok);
+        if (!stopped) {
+          const ok = res.ok;
+          setBridgeOk(ok);
+          if (prevBridgeRef.current !== null && prevBridgeRef.current !== ok) {
+            pushNotification(
+              {
+                category: "system",
+                tone: ok ? "primary" : "warning",
+                badge: ok ? "Bridge Connected" : "Bridge Offline",
+                title: ok
+                  ? "Chrome native bridge reconnected"
+                  : "Chrome native bridge disconnected",
+                meta: ok
+                  ? "127.0.0.1:17890 • Intercept active"
+                  : "127.0.0.1:17890 • Extension unreachable",
+                logStatusTag: ok ? "OK" : undefined,
+                logAction: ok
+                  ? undefined
+                  : {
+                      type: "open_settings",
+                      icon: "settings",
+                      label: "Open settings",
+                      tone: "muted",
+                    },
+              },
+              { showToast: !ok, prefs: { os: false, sound: false } }
+            );
+          }
+          prevBridgeRef.current = ok;
+        }
       } catch {
-        if (!stopped) setBridgeOk(false);
+        if (!stopped) {
+          setBridgeOk(false);
+          if (prevBridgeRef.current === true) {
+            pushNotification(
+              {
+                category: "system",
+                tone: "warning",
+                badge: "Bridge Offline",
+                title: "Chrome native bridge disconnected",
+                meta: "127.0.0.1:17890 • Extension unreachable",
+                logAction: {
+                  type: "open_settings",
+                  icon: "settings",
+                  label: "Open settings",
+                  tone: "muted",
+                },
+              },
+              { showToast: true, prefs: { os: false, sound: false } }
+            );
+          }
+          prevBridgeRef.current = false;
+        }
       } finally {
         clearTimeout(to);
       }
@@ -120,16 +331,27 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const counts: Counts = useMemo(
-    () => ({
+  const counts: Counts = useMemo(() => {
+    const categories: Record<CategoryKey, number> = {
+      video: 0,
+      archives: 0,
+      software: 0,
+      documents: 0,
+      audio: 0,
+    };
+    for (const t of tasks) {
+      const c = t.category as CategoryKey | undefined;
+      if (c && c in categories) categories[c] += 1;
+    }
+    return {
       all: tasks.length,
       active: tasks.filter((t) => IS_ACTIVE.includes(t.status)).length,
       queued: tasks.filter((t) => IS_QUEUED.includes(t.status)).length,
       completed: tasks.filter((t) => t.status === "completed").length,
       failed: tasks.filter((t) => IS_FAILED.includes(t.status)).length,
-    }),
-    [tasks]
-  );
+      categories,
+    };
+  }, [tasks]);
 
   const filtered = useMemo(() => {
     return tasks.filter((t) => {
@@ -137,6 +359,7 @@ export const App: React.FC = () => {
       if (view === "queued") return IS_QUEUED.includes(t.status);
       if (view === "completed") return t.status === "completed";
       if (view === "failed") return IS_FAILED.includes(t.status);
+      if (view.startsWith("cat:")) return t.category === view.slice(4);
       return true;
     });
   }, [tasks, view]);
@@ -154,9 +377,48 @@ export const App: React.FC = () => {
 
   const handleAdd = async (req: AddDownloadRequest) => {
     const created = await api.addDownload(req);
+    localAddedIdsRef.current.add(created.id);
     setTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
     setSelectedId(created.id);
   };
+
+  const handleNotificationAction = useCallback(
+    (notification: AppNotification, action: NotificationActionType) => {
+      switch (action) {
+        case "view_in_queue":
+          setView("all");
+          if (notification.taskId) setSelectedId(notification.taskId);
+          setDrawerOpen(false);
+          break;
+        case "pause":
+          if (notification.taskId) {
+            api.pauseDownload(notification.taskId).catch(console.error);
+          }
+          break;
+        case "resume":
+        case "retry":
+          if (notification.taskId) {
+            api.resumeDownload(notification.taskId).catch(console.error);
+          }
+          break;
+        case "open_folder":
+          if (notification.filePath) {
+            api.revealFile(notification.filePath).catch(console.error);
+          }
+          break;
+        case "copy_link":
+          if (notification.url) {
+            navigator.clipboard.writeText(notification.url).catch(console.error);
+          }
+          break;
+        case "open_settings":
+          setView("settings");
+          setDrawerOpen(false);
+          break;
+      }
+    },
+    []
+  );
 
   const handleRemove = async (id: string) => {
     await api.removeDownload(id);
@@ -218,6 +480,9 @@ export const App: React.FC = () => {
         bridgeOk={bridgeOk}
         onResumeAll={resumeAll}
         onPauseAll={() => api.pauseAllDownloads().catch(console.error)}
+        unreadNotifications={unreadCount}
+        notificationsOpen={drawerOpen}
+        onToggleNotifications={() => setDrawerOpen((o) => !o)}
       />
 
       <div className="flex-1 grid min-h-0" style={{ gridTemplateColumns: "220px 1fr" }}>
@@ -267,6 +532,23 @@ export const App: React.FC = () => {
           onSubmit={handleAdd}
         />
       )}
+
+      <NotificationDrawer
+        open={drawerOpen}
+        events={events}
+        unreadCount={unreadCount}
+        onClose={() => setDrawerOpen(false)}
+        onMarkRead={markRead}
+        onMarkAllRead={markAllRead}
+        onClear={clearLog}
+        onAction={handleNotificationAction}
+      />
+
+      <NotificationToasts
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onAction={handleNotificationAction}
+      />
     </div>
   );
 };

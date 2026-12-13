@@ -1,7 +1,16 @@
 import React from "react";
 import { Icon } from "./Icon";
 
-export type View = "all" | "active" | "queued" | "completed" | "failed" | "settings";
+export type CategoryKey = "video" | "archives" | "software" | "documents" | "audio";
+
+export type View =
+  | "all"
+  | "active"
+  | "queued"
+  | "completed"
+  | "failed"
+  | "settings"
+  | `cat:${CategoryKey}`;
 
 export interface Counts {
   all: number;
@@ -9,6 +18,7 @@ export interface Counts {
   queued: number;
   completed: number;
   failed: number;
+  categories: Record<CategoryKey, number>;
 }
 
 interface Props {
@@ -21,8 +31,6 @@ interface Props {
 const ROW_ON = "bg-surface-active text-on-surface-active border-primary";
 const ROW_OFF =
   "text-on-surface-muted hover:bg-surface-hover hover:text-on-surface border-transparent";
-const CAT_BTN =
-  "w-full h-7 px-2 flex items-center gap-2 text-on-surface-muted hover:bg-surface-hover hover:text-on-surface text-left transition-colors duration-state-change ease-state-change";
 const Q_BTN =
   "w-full h-7 px-2 flex items-center justify-between text-on-surface-muted hover:bg-surface-hover hover:text-on-surface text-left transition-colors duration-state-change ease-state-change";
 
@@ -89,26 +97,45 @@ export const Sidebar: React.FC<Props> = ({ view, onView, counts, driveLabel }) =
           </ul>
         </section>
 
-        {/* Categories (TODO: unwired) */}
+        {/* Categories */}
         <section className="border-t border-border pt-4">
           <h2 className="px-2 mb-2 font-label text-label-sm text-on-surface-subtle uppercase">
             Categories
           </h2>
           <ul className="flex flex-col gap-0.5">
-            {[
-              ["movie", "Video"],
-              ["folder_zip", "Archives"],
-              ["terminal", "Software"],
-              ["description", "Documents"],
-              ["audio_file", "Audio"],
-            ].map(([icon, label]) => (
-              <li key={label}>
-                <button type="button" className={CAT_BTN}>
-                  <Icon name={icon} className="text-sm" />
-                  <span className="font-label text-label-md">{label}</span>
-                </button>
-              </li>
-            ))}
+            {(
+              [
+                ["video", "movie", "Video"],
+                ["archives", "folder_zip", "Archives"],
+                ["software", "terminal", "Software"],
+                ["documents", "description", "Documents"],
+                ["audio", "audio_file", "Audio"],
+              ] as [CategoryKey, string, string][]
+            ).map(([key, icon, label]) => {
+              const active = view === `cat:${key}`;
+              const count = counts.categories[key];
+              return (
+                <li key={key}>
+                  <button
+                    type="button"
+                    onClick={() => onView(`cat:${key}`)}
+                    className={`w-full h-7 px-2 flex items-center justify-between border-l-2 text-left transition-colors duration-state-change ease-state-change ${
+                      active ? ROW_ON : ROW_OFF
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon name={icon} className={`text-sm ${active ? "text-primary" : ""}`} />
+                      <span className="font-label text-label-md">{label}</span>
+                    </span>
+                    {count > 0 && (
+                      <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
 

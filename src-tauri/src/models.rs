@@ -57,6 +57,10 @@ pub struct DownloadTask {
     pub segments: Vec<SegmentState>,
     pub headers: HashMap<String, String>,
     pub created_at: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub custom_save_dir: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +97,12 @@ pub struct AppSettings {
     pub start_minimized: bool,
     pub close_behavior: CloseBehavior,
     pub auto_resume_on_start: bool,
+    pub auto_categorize: bool,
+    pub notify_on_complete: bool,
+    pub notify_on_error: bool,
+    pub notify_on_paused: bool,
+    pub notify_os: bool,
+    pub notify_sound: bool,
 }
 
 impl Default for AppSettings {
@@ -113,6 +123,12 @@ impl Default for AppSettings {
             start_minimized: false,
             close_behavior: CloseBehavior::MinimizeToTray,
             auto_resume_on_start: false,
+            auto_categorize: true,
+            notify_on_complete: true,
+            notify_on_error: true,
+            notify_on_paused: false,
+            notify_os: true,
+            notify_sound: true,
         }
     }
 }

@@ -109,6 +109,13 @@ async fn handle_connection(
             .filename
             .map(|f| sanitize_filename(&f))
             .unwrap_or_default();
+        let category = if filename.is_empty() {
+            String::new()
+        } else {
+            crate::engine::category::classify_filename(&filename)
+                .0
+                .to_string()
+        };
 
         let task = DownloadTask {
             id: Uuid::new_v4().to_string(),
@@ -125,6 +132,8 @@ async fn handle_connection(
             segments: Vec::new(),
             headers,
             created_at: Utc::now().to_rfc3339(),
+            category,
+            custom_save_dir: false,
         };
 
         {

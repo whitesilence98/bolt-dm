@@ -1,3 +1,4 @@
+pub mod category;
 pub mod downloader;
 pub mod probe;
 
@@ -19,10 +20,16 @@ pub struct DownloadManager {
 impl DownloadManager {
     pub fn new() -> Self {
         let settings = storage::load_settings();
+        if settings.auto_categorize {
+            category::ensure_category_tree(&settings.default_save_dir);
+        }
         let mut tasks = storage::load_tasks();
 
         // Any task that was mid-download when the app closed becomes Paused
         for t in &mut tasks {
+            if t.category.is_empty() && !t.filename.is_empty() {
+                t.category = category::classify_filename(&t.filename).0.to_string();
+            }
             if matches!(
                 t.status,
                 DownloadStatus::Downloading | DownloadStatus::Probing | DownloadStatus::Merging

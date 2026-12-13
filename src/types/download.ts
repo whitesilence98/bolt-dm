@@ -31,6 +31,8 @@ export interface DownloadTask {
   segments: SegmentState[];
   headers: Record<string, string>;
   created_at: string;
+  category?: string;
+  custom_save_dir?: boolean;
 }
 
 export interface AddDownloadRequest {
@@ -53,6 +55,12 @@ export interface AppSettings {
   start_minimized: boolean;
   close_behavior: CloseBehavior;
   auto_resume_on_start: boolean;
+  auto_categorize: boolean;
+  notify_on_complete: boolean;
+  notify_on_error: boolean;
+  notify_on_paused: boolean;
+  notify_os: boolean;
+  notify_sound: boolean;
 }
 
 export interface ProgressPayload {

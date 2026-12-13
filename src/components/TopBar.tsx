@@ -16,6 +16,9 @@ interface Props {
   bridgeOk: boolean;
   onResumeAll: () => void;
   onPauseAll: () => void;
+  unreadNotifications: number;
+  notificationsOpen: boolean;
+  onToggleNotifications: () => void;
 }
 
 const ICON_BTN =
@@ -49,6 +52,9 @@ export const TopBar: React.FC<Props> = ({
   bridgeOk,
   onResumeAll,
   onPauseAll,
+  unreadNotifications,
+  notificationsOpen,
+  onToggleNotifications,
 }) => (
   <header className="h-12 bg-surface border-b border-border px-4 flex items-center justify-between gap-4 shrink-0 z-20">
     {/* Left: wordmark + omnibar */}
@@ -171,6 +177,31 @@ export const TopBar: React.FC<Props> = ({
           {bridgeOk ? "Bridge Active" : "Bridge Offline"}
         </span>
       </div>
+
+      <button
+        type="button"
+        onClick={onToggleNotifications}
+        aria-label={`Event Log (${unreadNotifications} unread)`}
+        aria-expanded={notificationsOpen}
+        title="Event Log & Notifications"
+        className={`h-8 px-2.5 bg-canvas border flex items-center gap-1.5 transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary ${
+          notificationsOpen
+            ? "border-primary text-primary bg-surface-active"
+            : "border-border text-on-surface-muted hover:bg-surface-hover hover:border-border-strong hover:text-on-surface"
+        }`}
+      >
+        <Icon
+          name="notifications"
+          className={`text-sm ${
+            notificationsOpen || unreadNotifications > 0 ? "text-primary" : ""
+          }`}
+        />
+        {unreadNotifications > 0 && (
+          <span className="px-1 bg-primary-container border border-primary font-mono text-mono-sm text-on-primary-container tabular-nums">
+            {unreadNotifications > 99 ? "99+" : unreadNotifications}
+          </span>
+        )}
+      </button>
     </div>
   </header>
 );

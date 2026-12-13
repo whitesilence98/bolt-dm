@@ -39,11 +39,8 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
 
   // TODO(unwired): local placeholder state for controls not yet backed by AppSettings
   const [clipboardMonitor, setClipboardMonitor] = useState(true);
-  const [completionNotify, setCompletionNotify] = useState(false);
   const [minChunkSize, setMinChunkSize] = useState("4 MB");
   const [workStealing, setWorkStealing] = useState(true);
-  const [tempDir, setTempDir] = useState(`${settings.default_save_dir}\\.bolt-parts\\`);
-  const [autoCategorize, setAutoCategorize] = useState(true);
   const [autoVerifySha, setAutoVerifySha] = useState(true);
   const [interceptExts, setInterceptExts] = useState(
     "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, exe, dmg, bin, pdf"
@@ -194,20 +191,104 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                   </select>
                 </div>
 
-                {/* TODO(unwired): Completion Notifications */}
                 <div className="p-4 flex items-center justify-between gap-4">
                   <div className="flex flex-col gap-0.5">
                     <span className="font-label text-label-md text-on-surface">
                       Completion Notifications
                     </span>
                     <span className="font-body text-body-sm text-on-surface-muted">
-                      Show OS toast on transfer finish or checksum failure
+                      Show toast and log entry when transfers complete
                     </span>
                   </div>
                   <Toggle
-                    checked={completionNotify}
+                    checked={draft.notify_on_complete}
                     label="Completion Notifications"
-                    onChange={setCompletionNotify}
+                    onChange={(v) => update("notify_on_complete", v)}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 0b: Notifications & Alerts */}
+          <section className="col-span-12 bg-surface border border-border flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="notifications" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Notifications &amp; Alerts
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle">
+                Toast • OS • Audio
+              </span>
+            </header>
+
+            <div className="grid grid-cols-2 divide-x divide-border">
+              <div className="divide-y divide-border">
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      OS Desktop Notifications
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Dispatch native OS alerts when window is unfocused
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={draft.notify_os}
+                    label="OS Desktop Notifications"
+                    onChange={(v) => update("notify_os", v)}
+                  />
+                </div>
+
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Notification Sound
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Play synthesized chime on completion or failure
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={draft.notify_sound}
+                    label="Notification Sound"
+                    onChange={(v) => update("notify_sound", v)}
+                  />
+                </div>
+              </div>
+
+              <div className="divide-y divide-border">
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Failure Alerts
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Notify immediately when a transfer encounters an error
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={draft.notify_on_error}
+                    label="Failure Alerts"
+                    onChange={(v) => update("notify_on_error", v)}
+                  />
+                </div>
+
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-label-md text-on-surface">
+                      Paused Transfer Alerts
+                    </span>
+                    <span className="font-body text-body-sm text-on-surface-muted">
+                      Show toast when a download is paused
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={draft.notify_on_paused}
+                    label="Paused Transfer Alerts"
+                    onChange={(v) => update("notify_on_paused", v)}
                   />
                 </div>
               </div>
@@ -373,45 +454,20 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                 </div>
               </div>
 
-              {/* TODO(unwired): Temporary Segment Buffer */}
-              <div className="p-4 flex flex-col gap-2">
-                <label
-                  className="font-label text-label-md text-on-surface"
-                  htmlFor="input-temp-dir"
-                >
-                  Temporary Segment Buffer
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="input-temp-dir"
-                    type="text"
-                    value={tempDir}
-                    onChange={(e) => setTempDir(e.target.value)}
-                    className="flex-1 h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
-                  />
-                  <button
-                    type="button"
-                    className="h-8 px-3 bg-canvas text-on-surface border border-border hover:bg-surface-hover font-label text-label-md shrink-0"
-                  >
-                    Browse
-                  </button>
-                </div>
-              </div>
-
-              {/* TODO(unwired): Auto-Categorize Subfolders */}
+              {/* Auto-Categorize Subfolders */}
               <div className="p-4 flex items-center justify-between gap-4">
                 <div className="flex flex-col gap-0.5">
                   <span className="font-label text-label-md text-on-surface">
                     Auto-Categorize Subfolders
                   </span>
                   <span className="font-body text-body-sm text-on-surface-muted">
-                    Route ISO, Archives, Video, and Software automatically
+                    Route Video, Archives, Software, Documents, and Audio into subfolders
                   </span>
                 </div>
                 <Toggle
-                  checked={autoCategorize}
+                  checked={draft.auto_categorize}
                   label="Auto-Categorize Subfolders"
-                  onChange={setAutoCategorize}
+                  onChange={(v) => update("auto_categorize", v)}
                 />
               </div>
 
