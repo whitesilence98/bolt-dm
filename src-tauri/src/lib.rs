@@ -10,7 +10,7 @@ use models::{CloseBehavior, DownloadStatus};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -112,9 +112,30 @@ pub fn run() {
             // 4. Start local HTTP bridge for the Chrome extension (127.0.0.1:17890)
             bridge::start_bridge(app.handle().clone(), manager.clone());
 
+            // 5. Create hidden floating desktop notification overlay window
+            let _ = WebviewWindowBuilder::new(
+                app,
+                "toast-overlay",
+                WebviewUrl::App("index.html#toast".into()),
+            )
+            .title("Bolt DM Notifications")
+            .inner_size(396.0, 120.0)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false)
+            .visible(false)
+            .build();
+
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let mgr = window.state::<Arc<DownloadManager>>();
                 let close_behavior = tauri::async_runtime::block_on(async {
@@ -123,6 +144,8 @@ pub fn run() {
                 if close_behavior == CloseBehavior::MinimizeToTray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if let Some(overlay) = window.app_handle().get_webview_window("toast-overlay") {
+                    let _ = overlay.close();
                 }
             }
         })
@@ -136,6 +159,8 @@ pub fn run() {
             commands::pause_all_downloads,
             commands::get_settings,
             commands::update_settings,
+            commands::sync_toast_window,
+            commands::focus_main_window,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bolt DM");

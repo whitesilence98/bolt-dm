@@ -9,10 +9,13 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "material-symbols/outlined.css";
 import { App } from "./App";
+import { ToastOverlayApp } from "./ToastOverlayApp";
 import "./styles.css";
+
+const isToastOverlay = window.location.hash === "#toast";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    {isToastOverlay ? <ToastOverlayApp /> : <App />}
   </React.StrictMode>
 );

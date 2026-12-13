@@ -12,6 +12,7 @@ interface Props {
   toasts: AppNotification[];
   onDismiss: (id: string) => void;
   onAction: (notification: AppNotification, action: NotificationActionType) => void;
+  embedded?: boolean;
 }
 
 const BORDER_BY_TONE: Record<NotificationTone, string> = {
@@ -47,14 +48,23 @@ const ACTION_BTN_CLASS: Record<NotificationAction["variant"], string> = {
     "h-6 px-2 bg-canvas text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface font-label text-label-sm",
 };
 
-export const NotificationToasts: React.FC<Props> = ({ toasts, onDismiss, onAction }) => {
+export const NotificationToasts: React.FC<Props> = ({
+  toasts,
+  onDismiss,
+  onAction,
+  embedded = false,
+}) => {
   if (toasts.length === 0) return null;
 
   return (
     <section
       aria-label="Desktop toast notifications"
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] flex flex-col gap-2 pointer-events-none"
+      className={
+        embedded
+          ? "w-full flex flex-col gap-2 select-none"
+          : "fixed bottom-4 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] flex flex-col gap-2 pointer-events-none"
+      }
     >
       {toasts.map((toast) => (
         <article

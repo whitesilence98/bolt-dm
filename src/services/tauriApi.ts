@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir, openPath } from "@tauri-apps/plugin-opener";
 import type {
@@ -8,6 +8,7 @@ import type {
   DownloadTask,
   ProgressPayload,
 } from "../types/download";
+import type { AppNotification, NotificationActionType } from "../types/notification";
 
 export const api = {
   listDownloads: () => invoke<DownloadTask[]>("list_downloads"),
@@ -38,4 +39,37 @@ export const api = {
     listen<ProgressPayload>("download-progress", (event) => {
       cb(event.payload.task);
     }),
+
+  syncToastWindow: (visible: boolean, height: number) =>
+    invoke<void>("sync_toast_window", { visible, height }),
+
+  focusMainWindow: () => invoke<void>("focus_main_window"),
+
+  emitToastSync: (toasts: AppNotification[]) =>
+    emitTo("toast-overlay", "toast-sync", toasts),
+
+  onToastSync: (cb: (toasts: AppNotification[]) => void): Promise<UnlistenFn> =>
+    listen<AppNotification[]>("toast-sync", (event) => cb(event.payload)),
+
+  emitToastDismiss: (id: string) =>
+    emitTo("main", "toast-dismiss", id),
+
+  onToastDismiss: (cb: (id: string) => void): Promise<UnlistenFn> =>
+    listen<string>("toast-dismiss", (event) => cb(event.payload)),
+
+  emitToastAction: (payload: {
+    notification: AppNotification;
+    action: NotificationActionType;
+  }) => emitTo("main", "toast-action", payload),
+
+  onToastAction: (
+    cb: (payload: {
+      notification: AppNotification;
+      action: NotificationActionType;
+    }) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ notification: AppNotification; action: NotificationActionType }>(
+      "toast-action",
+      (event) => cb(event.payload)
+    ),
 };

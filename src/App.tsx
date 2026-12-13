@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { Inspector } from "./components/Inspector";
 import { NotificationDrawer } from "./components/NotificationDrawer";
-import { NotificationToasts } from "./components/NotificationToasts";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar, type CategoryKey, type Counts, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -389,6 +388,7 @@ export const App: React.FC = () => {
           setView("all");
           if (notification.taskId) setSelectedId(notification.taskId);
           setDrawerOpen(false);
+          api.focusMainWindow().catch(console.error);
           break;
         case "pause":
           if (notification.taskId) {
@@ -414,11 +414,43 @@ export const App: React.FC = () => {
         case "open_settings":
           setView("settings");
           setDrawerOpen(false);
+          api.focusMainWindow().catch(console.error);
           break;
       }
     },
     []
   );
+
+  // Sync active toast stack to the floating desktop overlay window
+  useEffect(() => {
+    api.emitToastSync(toasts).catch(console.error);
+    if (toasts.length === 0) {
+      api.syncToastWindow(false, 0).catch(console.error);
+    }
+  }, [toasts]);
+
+  // Handle dismiss & action clicks coming back from the floating overlay window
+  useEffect(() => {
+    let unlistenDismiss: (() => void) | undefined;
+    let unlistenAction: (() => void) | undefined;
+
+    api.onToastDismiss((id) => dismissToast(id)).then((fn) => {
+      unlistenDismiss = fn;
+    });
+    api
+      .onToastAction(({ notification, action }) => {
+        dismissToast(notification.id);
+        handleNotificationAction(notification, action);
+      })
+      .then((fn) => {
+        unlistenAction = fn;
+      });
+
+    return () => {
+      if (unlistenDismiss) unlistenDismiss();
+      if (unlistenAction) unlistenAction();
+    };
+  }, [dismissToast, handleNotificationAction]);
 
   const handleRemove = async (id: string) => {
     await api.removeDownload(id);
@@ -541,12 +573,6 @@ export const App: React.FC = () => {
         onMarkRead={markRead}
         onMarkAllRead={markAllRead}
         onClear={clearLog}
-        onAction={handleNotificationAction}
-      />
-
-      <NotificationToasts
-        toasts={toasts}
-        onDismiss={dismissToast}
         onAction={handleNotificationAction}
       />
     </div>

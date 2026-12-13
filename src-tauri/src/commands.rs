@@ -237,3 +237,51 @@ pub async fn update_settings(
     }
     Ok(settings)
 }
+
+#[tauri::command]
+pub async fn sync_toast_window(
+    app: AppHandle,
+    visible: bool,
+    height: f64,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(win) = app.get_webview_window("toast-overlay") else {
+        return Ok(());
+    };
+
+    if !visible || height <= 0.0 {
+        let _ = win.hide();
+        return Ok(());
+    }
+
+    let width_logical = 396.0_f64;
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let wa = monitor.work_area();
+        let margin_px = (16.0 * scale).round() as i32;
+        let max_h_logical = ((wa.size.height as f64) / scale - 32.0).max(120.0);
+        let clamped_h = height.clamp(60.0, max_h_logical);
+        let width_px = (width_logical * scale).round() as i32;
+        let height_px = (clamped_h * scale).round() as i32;
+        let x = wa.position.x + (wa.size.width as i32) - width_px - margin_px;
+        let y = wa.position.y + (wa.size.height as i32) - height_px - margin_px;
+        let _ = win.set_size(tauri::LogicalSize::new(width_logical, clamped_h));
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    } else {
+        let _ = win.set_size(tauri::LogicalSize::new(width_logical, height.clamp(60.0, 600.0)));
+    }
+
+    let _ = win.show();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    Ok(())
+}

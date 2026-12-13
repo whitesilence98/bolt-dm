@@ -41,9 +41,9 @@ impl DownloadManager {
 
         let client = Client::builder()
             .user_agent(&settings.user_agent)
+            .http1_only()
             .tcp_nodelay(true)
-            .http2_adaptive_window(true)
-            .pool_max_idle_per_host(32)
+            .pool_max_idle_per_host(64)
             .build()
             .expect("Failed to build HTTP client");
 
