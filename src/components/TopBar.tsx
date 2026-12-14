@@ -63,9 +63,6 @@ export const TopBar: React.FC<Props> = ({
         <span className="w-4 h-4 bg-primary flex items-center justify-center" aria-hidden="true">
           <Icon name="bolt" className="text-on-primary text-xs" />
         </span>
-        <span className="font-title text-title-md text-on-surface tracking-tight uppercase">
-          {appName}
-        </span>
       </div>
 
       <form

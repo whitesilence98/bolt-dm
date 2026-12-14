@@ -22,6 +22,11 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   updateSettings: (settings: AppSettings) =>
     invoke<AppSettings>("update_settings", { settings }),
+  resetSettings: () => invoke<AppSettings>("reset_settings"),
+  executePostAction: (action: string) => invoke<void>("execute_post_action", { action }),
+  getDiskSpace: (path: string) =>
+    invoke<{ total_bytes: number; free_bytes: number }>("get_disk_space", { path }),
+  openExtensionFolder: () => invoke<void>("open_extension_folder"),
 
   pickFolder: async (defaultPath?: string): Promise<string | null> => {
     const selected = await open({
@@ -44,6 +49,11 @@ export const api = {
     invoke<void>("sync_toast_window", { visible, height }),
 
   focusMainWindow: () => invoke<void>("focus_main_window"),
+  hideMainWindow: () => invoke<void>("hide_main_window"),
+  quitApp: () => invoke<void>("quit_app"),
+
+  onExitConfirmRequested: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("exit-confirm-requested", () => cb()),
 
   emitToastSync: (toasts: AppNotification[]) =>
     emitTo("toast-overlay", "toast-sync", toasts),

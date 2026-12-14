@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddDownloadModal } from "./components/AddDownloadModal";
+import { ExitConfirmModal } from "./components/ExitConfirmModal";
 import { Inspector } from "./components/Inspector";
 import { NotificationDrawer } from "./components/NotificationDrawer";
 import { SettingsPage } from "./components/SettingsPage";
@@ -24,6 +25,18 @@ const IS_ACTIVE = ["downloading", "probing", "merging"];
 const IS_QUEUED = ["queued", "paused"];
 const IS_FAILED = ["error", "cancelled"];
 
+/** Whether `now` falls inside the [start, end) HH:MM window, wrapping past midnight if end < start. */
+function isWithinWindow(start: string, end: string, now: Date): boolean {
+  const toMin = (s: string) => {
+    const [h, m] = s.split(":").map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const a = toMin(start);
+  const b = toMin(end);
+  return a <= b ? cur >= a && cur < b : cur >= a || cur < b;
+}
+
 interface History {
   total: number[];
   byId: Record<string, number[]>;
@@ -34,6 +47,7 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [view, setView] = useState<View>("all");
   const [showAdd, setShowAdd] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [omni, setOmni] = useState("");
@@ -41,6 +55,9 @@ export const App: React.FC = () => {
   const [bridgeOk, setBridgeOk] = useState(false);
   const [history, setHistory] = useState<History>({ total: [], byId: {} });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [diskSpace, setDiskSpace] = useState<{ total_bytes: number; free_bytes: number } | null>(
+    null
+  );
 
   const {
     events,
@@ -61,6 +78,9 @@ export const App: React.FC = () => {
   const prevStatusRef = useRef<Map<string, DownloadStatus>>(new Map());
   const localAddedIdsRef = useRef<Set<string>>(new Set());
   const prevBridgeRef = useRef<boolean | null>(null);
+  const schedulerPausedIdsRef = useRef<Set<string>>(new Set());
+  const schedulerWasInWindowRef = useRef<boolean | null>(null);
+  const postActionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Initial load + live progress events
   useEffect(() => {
@@ -146,6 +166,46 @@ export const App: React.FC = () => {
             },
             { showToast: s?.notify_on_complete ?? true, prefs }
           );
+
+          if (s?.nightly_schedule_enabled && s?.nightly_post_action !== "none") {
+            const stillActive = tasksRef.current.some(
+              (t) => t.id !== updated.id && IS_ACTIVE.includes(t.status)
+            );
+            if (!stillActive) {
+              const action = s?.nightly_post_action ?? "notify";
+              if (action === "notify") {
+                pushNotification(
+                  {
+                    category: "system",
+                    tone: "success",
+                    badge: "Nightly Queue Finished",
+                    title: "All scheduled transfers complete",
+                    meta: "Nightly Schedule",
+                    logMeta: "Nightly Schedule",
+                    actions: [],
+                  },
+                  { showToast: true, prefs: { os: s?.notify_os ?? true, sound: false } }
+                );
+              } else {
+                const label = action === "shutdown" ? "Shutting down" : "Sleeping";
+                pushNotification(
+                  {
+                    category: "system",
+                    tone: "warning",
+                    badge: "Nightly Queue Finished",
+                    title: `${label} in 30s`,
+                    meta: "Nightly Schedule \u2022 Click Cancel to stop",
+                    logMeta: "Nightly Schedule",
+                    actions: [{ label: "Cancel", type: "cancel_post_action", variant: "secondary" }],
+                  },
+                  { showToast: true, prefs: { os: s?.notify_os ?? true, sound: false } }
+                );
+                postActionTimerRef.current = setTimeout(() => {
+                  api.executePostAction(action).catch(console.error);
+                }, 30_000);
+              }
+            }
+          }
         } else if (updated.status === "error") {
           const errText = updated.error ?? "Transfer failed";
           pushNotification(
@@ -416,10 +476,27 @@ export const App: React.FC = () => {
           setDrawerOpen(false);
           api.focusMainWindow().catch(console.error);
           break;
+        case "cancel_post_action":
+          if (postActionTimerRef.current) {
+            clearTimeout(postActionTimerRef.current);
+            postActionTimerRef.current = null;
+          }
+          break;
       }
     },
     []
   );
+
+  // Show exit-confirm modal when close_behavior is "ask" (Rust always cancels the raw close)
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    api.onExitConfirmRequested(() => setShowExitConfirm(true)).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   // Sync active toast stack to the floating desktop overlay window
   useEffect(() => {
@@ -462,6 +539,11 @@ export const App: React.FC = () => {
     setSettings(saved);
   };
 
+  const handleResetSettings = async () => {
+    const defaults = await api.resetSettings();
+    setSettings(defaults);
+  };
+
   const submitOmnibar = async () => {
     const links = omni.split(/[\s,]+/).filter((u) => /^https?:\/\//i.test(u));
     if (links.length === 0) {
@@ -493,6 +575,62 @@ export const App: React.FC = () => {
   const driveMatch = settings?.default_save_dir.match(/^[A-Za-z]:/);
   const driveLabel = driveMatch ? `${driveMatch[0].toUpperCase()}\\` : "disk";
 
+  // Poll real disk free/total space for the default save directory
+  useEffect(() => {
+    const dir = settings?.default_save_dir;
+    if (!dir) return;
+    let stopped = false;
+    const refresh = () => {
+      api
+        .getDiskSpace(dir)
+        .then((d) => {
+          if (!stopped) setDiskSpace(d);
+        })
+        .catch(() => {
+          if (!stopped) setDiskSpace(null);
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [settings?.default_save_dir]);
+
+  // Nightly Schedule: pause/resume the queue at the configured window edges
+  useEffect(() => {
+    if (!settings?.nightly_schedule_enabled) {
+      schedulerWasInWindowRef.current = null;
+      return;
+    }
+    const start = settings.nightly_start;
+    const end = settings.nightly_end;
+
+    const check = () => {
+      const inWindow = isWithinWindow(start, end, new Date());
+      const was = schedulerWasInWindowRef.current;
+      schedulerWasInWindowRef.current = inWindow;
+
+      if (was === null) return; // first tick: just record state, don't act
+
+      if (!inWindow && was) {
+        const ids = tasksRef.current
+          .filter((t) => IS_ACTIVE.includes(t.status) || t.status === "queued")
+          .map((t) => t.id);
+        ids.forEach((id) => api.pauseDownload(id).catch(console.error));
+        schedulerPausedIdsRef.current = new Set(ids);
+      } else if (inWindow && !was) {
+        schedulerPausedIdsRef.current.forEach((id) => api.resumeDownload(id).catch(console.error));
+        schedulerPausedIdsRef.current.clear();
+      }
+    };
+
+    check();
+    const timer = setInterval(check, 30_000);
+    return () => clearInterval(timer);
+  }, [settings?.nightly_schedule_enabled, settings?.nightly_start, settings?.nightly_end]);
+
   return (
     <div className="h-screen flex flex-col bg-canvas text-on-canvas select-none">
       <TopBar
@@ -518,7 +656,15 @@ export const App: React.FC = () => {
       />
 
       <div className="flex-1 grid min-h-0" style={{ gridTemplateColumns: "220px 1fr" }}>
-        <Sidebar view={view} onView={setView} counts={counts} driveLabel={driveLabel} />
+        <Sidebar
+          view={view}
+          onView={setView}
+          counts={counts}
+          driveLabel={driveLabel}
+          diskSpace={diskSpace}
+          nightlyScheduleEnabled={settings?.nightly_schedule_enabled ?? false}
+          nightlyStart={settings?.nightly_start ?? "02:00"}
+        />
 
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
           {view === "settings" ? (
@@ -527,6 +673,7 @@ export const App: React.FC = () => {
                 settings={settings}
                 bridgeOk={bridgeOk}
                 onSave={handleSaveSettings}
+                onReset={handleResetSettings}
               />
             )
           ) : (
@@ -562,6 +709,20 @@ export const App: React.FC = () => {
           settings={settings}
           onClose={() => setShowAdd(false)}
           onSubmit={handleAdd}
+        />
+      )}
+
+      {showExitConfirm && (
+        <ExitConfirmModal
+          activeCount={tasks.filter((t) => IS_ACTIVE.includes(t.status)).length}
+          onRunInBackground={() => {
+            setShowExitConfirm(false);
+            api.hideMainWindow().catch(console.error);
+          }}
+          onQuitCompletely={() => {
+            setShowExitConfirm(false);
+            api.quitApp().catch(console.error);
+          }}
         />
       )}
 

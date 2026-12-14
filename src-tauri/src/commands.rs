@@ -239,6 +239,35 @@ pub async fn update_settings(
 }
 
 #[tauri::command]
+pub async fn reset_settings(
+    app: AppHandle,
+    manager: State<'_, Arc<DownloadManager>>,
+) -> Result<AppSettings, String> {
+    update_settings(app, manager, AppSettings::default()).await
+}
+
+#[tauri::command]
+pub async fn execute_post_action(action: String) -> Result<(), String> {
+    use std::process::Command;
+    match action.as_str() {
+        "shutdown" => {
+            Command::new("shutdown")
+                .args(["/s", "/t", "0"])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        "sleep" => {
+            Command::new("rundll32.exe")
+                .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn sync_toast_window(
     app: AppHandle,
     visible: bool,
@@ -284,4 +313,87 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn hide_main_window(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn quit_app(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(overlay) = app.get_webview_window("toast-overlay") {
+        let _ = overlay.close();
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_extension_folder(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    use tauri_plugin_opener::OpenerExt;
+
+    // Packaged builds: bundled as a resource (see tauri.conf.json `bundle.resources`).
+    // Dev builds: resource dir isn't populated, so fall back to the repo-relative path.
+    let candidate = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("chrome-extension"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("../chrome-extension"));
+
+    if !candidate.exists() {
+        return Err("Extension folder not found".to_string());
+    }
+
+    app.opener()
+        .open_path(candidate.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_disk_space(path: String) -> Result<crate::models::DiskSpace, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    // Resolve to the volume root (e.g. "C:\Users\me\Downloads" -> "C:\\")
+    let root = std::path::Path::new(&path)
+        .components()
+        .next()
+        .map(|c| format!("{}\\", c.as_os_str().to_string_lossy()))
+        .unwrap_or_else(|| "C:\\".to_string());
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut free_available: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut total_free: u64 = 0;
+
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_available,
+            &mut total_bytes,
+            &mut total_free,
+        )
+    };
+
+    if ok == 0 {
+        return Err(format!("Failed to read disk space for {root}"));
+    }
+
+    Ok(crate::models::DiskSpace {
+        total_bytes,
+        free_bytes: free_available,
+    })
 }

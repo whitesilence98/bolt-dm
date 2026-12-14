@@ -1,5 +1,6 @@
 import React from "react";
 import { Icon } from "./Icon";
+import { formatSize } from "../utils/format";
 
 export type CategoryKey = "video" | "archives" | "software" | "documents" | "audio";
 
@@ -26,6 +27,9 @@ interface Props {
   onView: (v: View) => void;
   counts: Counts;
   driveLabel: string;
+  diskSpace: { total_bytes: number; free_bytes: number } | null;
+  nightlyScheduleEnabled: boolean;
+  nightlyStart: string;
 }
 
 const ROW_ON = "bg-surface-active text-on-surface-active border-primary";
@@ -34,7 +38,19 @@ const ROW_OFF =
 const Q_BTN =
   "w-full h-7 px-2 flex items-center justify-between text-on-surface-muted hover:bg-surface-hover hover:text-on-surface text-left transition-colors duration-state-change ease-state-change";
 
-export const Sidebar: React.FC<Props> = ({ view, onView, counts, driveLabel }) => {
+export const Sidebar: React.FC<Props> = ({
+  view,
+  onView,
+  counts,
+  driveLabel,
+  diskSpace,
+  nightlyScheduleEnabled,
+  nightlyStart,
+}) => {
+  const usedPct = diskSpace
+    ? Math.round(((diskSpace.total_bytes - diskSpace.free_bytes) / diskSpace.total_bytes) * 100)
+    : 0;
+
   const filter = (
     key: Exclude<View, "settings">,
     label: string,
@@ -146,7 +162,7 @@ export const Sidebar: React.FC<Props> = ({ view, onView, counts, driveLabel }) =
           </h2>
           <ul className="flex flex-col gap-0.5">
             <li>
-              <button type="button" className={Q_BTN}>
+              <button type="button" onClick={() => onView("queued")} className={Q_BTN}>
                 <span className="flex items-center gap-2">
                   <Icon name="queue" className="text-sm text-primary" />
                   <span className="font-label text-label-md">Main Queue</span>
@@ -157,27 +173,31 @@ export const Sidebar: React.FC<Props> = ({ view, onView, counts, driveLabel }) =
               </button>
             </li>
             <li>
-              <button type="button" className={Q_BTN}>
+              <button type="button" onClick={() => onView("settings")} className={Q_BTN}>
                 <span className="flex items-center gap-2">
                   <Icon name="nights_stay" className="text-sm" />
                   <span className="font-label text-label-md">Nightly Schedule</span>
                 </span>
-                <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">02:00</span>
+                <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                  {nightlyScheduleEnabled ? nightlyStart : "Off"}
+                </span>
               </button>
             </li>
           </ul>
         </section>
       </div>
 
-      {/* Storage footer (disk stats TODO: unwired) */}
+      {/* Storage footer */}
       <footer className="p-3 border-t border-border bg-canvas flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-col min-w-0">
             <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-              -- GB free on {driveLabel}
+              {diskSpace ? formatSize(diskSpace.free_bytes) : "--"} free on {driveLabel}
             </span>
             <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-              -- GB / -- TB used
+              {diskSpace
+                ? `${formatSize(diskSpace.total_bytes - diskSpace.free_bytes)} / ${formatSize(diskSpace.total_bytes)} used`
+                : "-- / -- used"}
             </span>
           </div>
           <button
@@ -196,7 +216,12 @@ export const Sidebar: React.FC<Props> = ({ view, onView, counts, driveLabel }) =
           </button>
         </div>
         <div className="w-full h-1 bg-surface-hover border border-border overflow-hidden">
-          <div className="h-full bg-on-surface-muted" style={{ width: "0%" }} />
+          <div
+            className={`h-full ${
+              usedPct >= 95 ? "bg-error" : usedPct >= 85 ? "bg-warning" : "bg-on-surface-muted"
+            }`}
+            style={{ width: `${usedPct}%` }}
+          />
         </div>
       </footer>
     </aside>

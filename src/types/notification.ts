@@ -9,7 +9,8 @@ export type NotificationActionType =
   | "open_folder"
   | "retry"
   | "copy_link"
-  | "open_settings";
+  | "open_settings"
+  | "cancel_post_action";
 
 export interface NotificationAction {
   label: string;

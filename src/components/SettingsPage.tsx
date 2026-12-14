@@ -7,9 +7,18 @@ interface Props {
   settings: AppSettings;
   bridgeOk: boolean;
   onSave: (next: AppSettings) => Promise<void>;
+  onReset: () => Promise<void>;
 }
 
 const THREAD_OPTIONS = [4, 8, 16, 32] as const;
+
+const EXTENSION_GROUPS: { label: string; exts: string[] }[] = [
+  { label: "Archives", exts: ["zip", "rar", "7z", "tar", "gz", "tar.gz", "tar.xz"] },
+  { label: "Disk / Installers", exts: ["iso", "dmg", "exe", "msi", "pkg", "deb", "rpm"] },
+  { label: "Video", exts: ["mp4", "mkv", "avi", "mov", "webm", "flv"] },
+  { label: "Audio", exts: ["mp3", "wav", "flac", "aac", "ogg"] },
+  { label: "Documents", exts: ["pdf", "docx", "xlsx", "pptx"] },
+];
 
 const Toggle: React.FC<{
   checked: boolean;
@@ -32,23 +41,28 @@ const Toggle: React.FC<{
   </button>
 );
 
-export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) => {
+export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onReset }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const isDirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
-  // TODO(unwired): local placeholder state for controls not yet backed by AppSettings
-  const [clipboardMonitor, setClipboardMonitor] = useState(true);
-  const [minChunkSize, setMinChunkSize] = useState("4 MB");
-  const [workStealing, setWorkStealing] = useState(true);
-  const [autoVerifySha, setAutoVerifySha] = useState(true);
-  const [interceptExts, setInterceptExts] = useState(
-    "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, exe, dmg, bin, pdf"
-  );
-  const [minCaptureSize, setMinCaptureSize] = useState("2.0 MB");
-  const [schedStart, setSchedStart] = useState("02:00");
-  const [schedEnd, setSchedEnd] = useState("06:00");
-  const [onQueueComplete, setOnQueueComplete] = useState("Verify Checksums & Notify");
+  const allExts = draft.intercept_extensions.split(",").map((s) => s.trim()).filter(Boolean);
+  const knownExts = new Set(EXTENSION_GROUPS.flatMap((g) => g.exts));
+  const checkedExts = new Set(allExts.filter((e) => knownExts.has(e)));
+  const otherExts = allExts.filter((e) => !knownExts.has(e)).join(", ");
+  const toggleExt = (ext: string) => {
+    const next = new Set(checkedExts);
+    if (next.has(ext)) next.delete(ext);
+    else next.add(ext);
+    const others = otherExts.split(",").map((s) => s.trim()).filter(Boolean);
+    update("intercept_extensions", [...next, ...others].join(", "));
+  };
+  const setOtherExts = (val: string) => {
+    const others = val.split(",").map((s) => s.trim()).filter(Boolean);
+    update("intercept_extensions", [...checkedExts, ...others].join(", "));
+  };
 
   useEffect(() => {
     setDraft(settings);
@@ -67,10 +81,12 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
   const handleDiscard = () => {
     setDraft(settings);
     setSavedToast(false);
+    setSaveError(null);
   };
 
   const handleApply = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await onSave({
         ...draft,
@@ -78,6 +94,8 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
       });
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -96,21 +114,25 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {savedToast && (
+          {saveError && (
+            <span className="font-mono text-mono-sm text-error">Save failed: {saveError}</span>
+          )}
+          {!saveError && savedToast && (
             <span className="font-mono text-mono-sm text-success">Configuration saved</span>
           )}
           <button
             type="button"
+            disabled={!isDirty || saving}
             onClick={handleDiscard}
-            className="inline-flex items-center justify-center h-8 px-3 bg-canvas text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center h-8 px-3 bg-canvas text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-state-change ease-state-change"
           >
             <span className="font-label text-label-md">Discard Changes</span>
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={!isDirty || saving}
             onClick={handleApply}
-            className="inline-flex items-center justify-center h-8 px-3 bg-primary text-on-primary border border-primary hover:opacity-90 disabled:opacity-50 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center h-8 px-3 bg-primary text-on-primary border border-primary hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
           >
             <span className="font-label text-label-md">
               {saving ? "Applying..." : "Apply Configuration"}
@@ -121,7 +143,7 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
 
       {/* Scrollable Settings Grid */}
       <div className="flex-1 overflow-y-auto p-6 min-h-0">
-        <div className="max-w-5xl grid grid-cols-12 gap-6">
+        <div className="max-w-5xl mx-auto grid grid-cols-12 gap-6">
           {/* Section 0: General & Startup */}
           <section className="col-span-12 bg-surface border border-border flex flex-col">
             <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
@@ -163,9 +185,9 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                     </span>
                   </div>
                   <Toggle
-                    checked={clipboardMonitor}
+                    checked={draft.clipboard_monitor}
                     label="Clipboard URL Monitoring"
-                    onChange={setClipboardMonitor}
+                    onChange={(v) => update("clipboard_monitor", v)}
                   />
                 </div>
               </div>
@@ -187,6 +209,7 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                     className="h-8 px-2 bg-canvas text-on-surface font-label text-label-md border border-border focus:outline-none focus:border-primary focus:ring-0"
                   >
                     <option value="minimize_to_tray">Minimize to Tray</option>
+                    <option value="ask">Ask Every Time</option>
                     <option value="exit">Exit Bolt DM</option>
                   </select>
                 </div>
@@ -383,14 +406,14 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                 </div>
                 <select
                   aria-label="Minimum chunk size"
-                  value={minChunkSize}
-                  onChange={(e) => setMinChunkSize(e.target.value)}
+                  value={draft.min_chunk_size_mb}
+                  onChange={(e) => update("min_chunk_size_mb", Number(e.target.value))}
                   className="h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
                 >
-                  <option>2 MB</option>
-                  <option>4 MB</option>
-                  <option>8 MB</option>
-                  <option>16 MB</option>
+                  <option value={2}>2 MB</option>
+                  <option value={4}>4 MB</option>
+                  <option value={8}>8 MB</option>
+                  <option value={16}>16 MB</option>
                 </select>
               </div>
 
@@ -405,9 +428,9 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                   </span>
                 </div>
                 <Toggle
-                  checked={workStealing}
+                  checked={draft.work_stealing}
                   label="Dynamic Segment Work-Stealing"
-                  onChange={setWorkStealing}
+                  onChange={(v) => update("work_stealing", v)}
                 />
               </div>
             </div>
@@ -482,15 +505,15 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                   </span>
                 </div>
                 <Toggle
-                  checked={autoVerifySha}
+                  checked={draft.auto_verify_sha256}
                   label="Auto-Verify SHA-256 Checksum"
-                  onChange={setAutoVerifySha}
+                  onChange={(v) => update("auto_verify_sha256", v)}
                 />
               </div>
             </div>
           </section>
 
-          {/* Section 3: Browser Integration */}
+          {/* Section 3: Browser Extension */}
           <section className="col-span-6 bg-surface border border-border flex flex-col">
             <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
               <div className="flex items-center gap-2">
@@ -498,7 +521,7 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                   name="extension"
                   className={`text-sm ${bridgeOk ? "text-success" : "text-error"}`}
                 />
-                <h2 className="font-title text-title-md text-on-surface">Browser Integration</h2>
+                <h2 className="font-title text-title-md text-on-surface">Browser Extension</h2>
               </div>
               <span
                 role="status"
@@ -518,24 +541,78 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
               </span>
             </header>
 
+            <div className="p-4 flex flex-col gap-3 border-b border-border">
+              <p className="font-body text-body-sm text-on-surface-muted">
+                Not yet published to the Chrome or Edge store. Load it manually as an
+                unpacked extension to let your browser hand downloads off to Bolt DM.
+              </p>
+              <ol className="font-body text-body-sm text-on-surface-muted list-decimal list-inside flex flex-col gap-1">
+                <li>Open the extension folder below</li>
+                <li>
+                  Go to <code className="font-mono text-mono-sm">chrome://extensions</code> (or{" "}
+                  <code className="font-mono text-mono-sm">edge://extensions</code>)
+                </li>
+                <li>Enable "Developer mode"</li>
+                <li>Click "Load unpacked" and select the opened folder</li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => api.openExtensionFolder().catch(console.error)}
+                className="self-start h-8 px-3 flex items-center gap-1.5 bg-canvas border border-border text-on-surface font-label text-label-sm hover:bg-surface-variant"
+              >
+                <Icon name="folder_open" className="text-sm" />
+                Open Extension Folder
+              </button>
+            </div>
+
             <div className="divide-y divide-border">
               {/* TODO(unwired): Intercept File Extensions */}
-              <div className="p-4 flex flex-col gap-2">
-                <label
-                  className="font-label text-label-md text-on-surface"
-                  htmlFor="input-extensions"
-                >
+              <div className="p-4 flex flex-col gap-3">
+                <span className="font-label text-label-md text-on-surface">
                   Intercept File Extensions
-                </label>
-                <input
-                  id="input-extensions"
-                  type="text"
-                  value={interceptExts}
-                  onChange={(e) => setInterceptExts(e.target.value)}
-                  className="w-full h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
-                />
+                </span>
+                <div className="grid grid-cols-2 gap-3">
+                  {EXTENSION_GROUPS.map((group) => (
+                    <div key={group.label} className="flex flex-col gap-1">
+                      <span className="font-label text-label-sm text-on-surface-muted">
+                        {group.label}
+                      </span>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        {group.exts.map((ext) => (
+                          <label
+                            key={ext}
+                            className="flex items-center gap-1.5 font-mono text-mono-sm text-on-surface"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checkedExts.has(ext)}
+                              onChange={() => toggleExt(ext)}
+                              className="accent-primary"
+                            />
+                            {ext}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label
+                    className="font-label text-label-sm text-on-surface-muted"
+                    htmlFor="input-extensions-other"
+                  >
+                    Other (comma-separated)
+                  </label>
+                  <input
+                    id="input-extensions-other"
+                    type="text"
+                    value={otherExts}
+                    onChange={(e) => setOtherExts(e.target.value)}
+                    className="w-full h-8 px-3 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
+                  />
+                </div>
                 <span className="font-body text-body-sm text-on-surface-muted">
-                  Comma-separated suffixes captured from Chrome, Edge, and Firefox
+                  Captured from Chrome, Edge, and Firefox
                 </span>
               </div>
 
@@ -551,14 +628,14 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                 </div>
                 <select
                   aria-label="Minimum capture size"
-                  value={minCaptureSize}
-                  onChange={(e) => setMinCaptureSize(e.target.value)}
+                  value={draft.min_capture_size_kb}
+                  onChange={(e) => update("min_capture_size_kb", Number(e.target.value))}
                   className="h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md border border-border focus:outline-none focus:border-primary focus:ring-0"
                 >
-                  <option>512 KB</option>
-                  <option>1.0 MB</option>
-                  <option>2.0 MB</option>
-                  <option>10.0 MB</option>
+                  <option value={512}>512 KB</option>
+                  <option value={1024}>1.0 MB</option>
+                  <option value={2048}>2.0 MB</option>
+                  <option value={10240}>10.0 MB</option>
                 </select>
               </div>
             </div>
@@ -574,12 +651,27 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                 </h2>
               </div>
               <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-                {schedStart} – {schedEnd}
+                {draft.nightly_schedule_enabled ? `${draft.nightly_start} – ${draft.nightly_end}` : "Off"}
               </span>
             </header>
 
             <div className="divide-y divide-border">
-              {/* TODO(unwired): Nightly Queue Window */}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Enable Nightly Schedule
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Pause transfers outside the window below, resume automatically inside it
+                  </span>
+                </div>
+                <Toggle
+                  checked={draft.nightly_schedule_enabled}
+                  label="Enable Nightly Schedule"
+                  onChange={(v) => update("nightly_schedule_enabled", v)}
+                />
+              </div>
+
               <div className="p-4 flex items-center justify-between gap-4">
                 <div className="flex flex-col gap-0.5">
                   <span className="font-label text-label-md text-on-surface">
@@ -592,66 +684,64 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave }) =>
                 <div className="flex items-center gap-2 shrink-0">
                   <input
                     type="text"
-                    value={schedStart}
-                    onChange={(e) => setSchedStart(e.target.value)}
+                    value={draft.nightly_start}
+                    onChange={(e) => update("nightly_start", e.target.value)}
                     aria-label="Schedule start time"
                     className="w-16 h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md text-center border border-border focus:outline-none focus:border-primary focus:ring-0 tabular-nums"
                   />
                   <span className="font-mono text-mono-sm text-on-surface-muted">to</span>
                   <input
                     type="text"
-                    value={schedEnd}
-                    onChange={(e) => setSchedEnd(e.target.value)}
+                    value={draft.nightly_end}
+                    onChange={(e) => update("nightly_end", e.target.value)}
                     aria-label="Schedule end time"
                     className="w-16 h-8 px-2 bg-canvas text-on-surface font-mono text-mono-md text-center border border-border focus:outline-none focus:border-primary focus:ring-0 tabular-nums"
                   />
                 </div>
               </div>
 
-              {/* TODO(unwired): On Queue Completion */}
               <div className="p-4 flex items-center justify-between gap-4">
                 <div className="flex flex-col gap-0.5">
                   <span className="font-label text-label-md text-on-surface">
                     On Queue Completion
                   </span>
                   <span className="font-body text-body-sm text-on-surface-muted">
-                    Post-transfer system action for Nightly Schedule
+                    Action to take once the nightly schedule's transfers finish
                   </span>
                 </div>
                 <select
                   aria-label="On queue completion action"
-                  value={onQueueComplete}
-                  onChange={(e) => setOnQueueComplete(e.target.value)}
+                  value={draft.nightly_post_action}
+                  onChange={(e) =>
+                    update("nightly_post_action", e.target.value as typeof draft.nightly_post_action)
+                  }
                   className="h-8 px-2 bg-canvas text-on-surface font-label text-label-md border border-border focus:outline-none focus:border-primary focus:ring-0"
                 >
-                  <option>Verify Checksums &amp; Notify</option>
-                  <option>Run Post-Download Script</option>
-                  <option>Put System to Sleep</option>
+                  <option value="none">None</option>
+                  <option value="notify">Notify Only</option>
+                  <option value="sleep">Sleep PC</option>
+                  <option value="shutdown">Shut Down PC</option>
                 </select>
               </div>
             </div>
           </section>
 
-          {/* Section 5: Reset & Maintenance (TODO: unwired) */}
+          {/* Section 5: Reset & Maintenance */}
           <section className="col-span-12 bg-surface border border-border p-4 flex items-center justify-between gap-4">
             <div className="flex flex-col gap-0.5">
               <span className="font-label text-label-md text-error">
                 Reset &amp; Maintenance
               </span>
               <span className="font-body text-body-sm text-on-surface-muted">
-                Purge completed transfer logs or restore factory engine defaults without deleting
-                downloaded files.
+                Restore factory engine defaults without deleting downloaded files.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                className="h-8 px-3 bg-canvas text-on-surface border border-border hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change ease-state-change"
-              >
-                Purge History
-              </button>
-              <button
-                type="button"
+                onClick={() => {
+                  if (confirm("Reset all settings to defaults?")) onReset();
+                }}
                 className="h-8 px-3 bg-error-container text-on-error-container border border-error hover:opacity-90 font-label text-label-md transition-opacity duration-state-change ease-state-change"
               >
                 Reset Defaults

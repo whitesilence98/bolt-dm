@@ -77,6 +77,7 @@ pub struct AddDownloadRequest {
 pub enum CloseBehavior {
     MinimizeToTray,
     Exit,
+    Ask,
 }
 
 impl Default for CloseBehavior {
@@ -103,6 +104,16 @@ pub struct AppSettings {
     pub notify_on_paused: bool,
     pub notify_os: bool,
     pub notify_sound: bool,
+    pub nightly_schedule_enabled: bool,
+    pub nightly_start: String,
+    pub nightly_end: String,
+    pub nightly_post_action: String,
+    pub clipboard_monitor: bool,
+    pub min_chunk_size_mb: u64,
+    pub work_stealing: bool,
+    pub auto_verify_sha256: bool,
+    pub intercept_extensions: String,
+    pub min_capture_size_kb: u64,
 }
 
 impl Default for AppSettings {
@@ -129,6 +140,16 @@ impl Default for AppSettings {
             notify_on_paused: false,
             notify_os: true,
             notify_sound: true,
+            nightly_schedule_enabled: false,
+            nightly_start: "02:00".to_string(),
+            nightly_end: "06:00".to_string(),
+            nightly_post_action: "notify".to_string(),
+            clipboard_monitor: true,
+            min_chunk_size_mb: 4,
+            work_stealing: true,
+            auto_verify_sha256: true,
+            intercept_extensions: "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, exe, dmg, pdf, bin".to_string(),
+            min_capture_size_kb: 2048,
         }
     }
 }
@@ -136,4 +157,10 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProgressPayload {
     pub task: DownloadTask,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiskSpace {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
 }

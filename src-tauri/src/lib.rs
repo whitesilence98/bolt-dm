@@ -10,7 +10,7 @@ use models::{CloseBehavior, DownloadStatus};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -141,11 +141,20 @@ pub fn run() {
                 let close_behavior = tauri::async_runtime::block_on(async {
                     mgr.settings.lock().await.close_behavior.clone()
                 });
-                if close_behavior == CloseBehavior::MinimizeToTray {
-                    api.prevent_close();
-                    let _ = window.hide();
-                } else if let Some(overlay) = window.app_handle().get_webview_window("toast-overlay") {
-                    let _ = overlay.close();
+                match close_behavior {
+                    CloseBehavior::MinimizeToTray => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    CloseBehavior::Ask => {
+                        api.prevent_close();
+                        let _ = window.emit("exit-confirm-requested", ());
+                    }
+                    CloseBehavior::Exit => {
+                        if let Some(overlay) = window.app_handle().get_webview_window("toast-overlay") {
+                            let _ = overlay.close();
+                        }
+                    }
                 }
             }
         })
@@ -161,6 +170,12 @@ pub fn run() {
             commands::update_settings,
             commands::sync_toast_window,
             commands::focus_main_window,
+            commands::hide_main_window,
+            commands::quit_app,
+            commands::get_disk_space,
+            commands::open_extension_folder,
+            commands::reset_settings,
+            commands::execute_post_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bolt DM");

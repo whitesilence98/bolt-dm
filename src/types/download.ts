@@ -43,7 +43,7 @@ export interface AddDownloadRequest {
   headers?: Record<string, string>;
 }
 
-export type CloseBehavior = "minimize_to_tray" | "exit";
+export type CloseBehavior = "minimize_to_tray" | "exit" | "ask";
 
 export interface AppSettings {
   default_save_dir: string;
@@ -61,6 +61,16 @@ export interface AppSettings {
   notify_on_paused: boolean;
   notify_os: boolean;
   notify_sound: boolean;
+  nightly_schedule_enabled: boolean;
+  nightly_start: string;
+  nightly_end: string;
+  nightly_post_action: "none" | "notify" | "sleep" | "shutdown";
+  clipboard_monitor: boolean;
+  min_chunk_size_mb: number;
+  work_stealing: boolean;
+  auto_verify_sha256: boolean;
+  intercept_extensions: string;
+  min_capture_size_kb: number;
 }
 
 export interface ProgressPayload {
