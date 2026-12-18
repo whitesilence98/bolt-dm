@@ -65,6 +65,26 @@ pub struct DownloadTask {
     pub use_ytdlp: bool,
     #[serde(default)]
     pub quality: Option<String>,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub duplicate_rule: String,
+    #[serde(default)]
+    pub start_mode: String,
+    #[serde(default)]
+    pub schedule_time: Option<String>,
+    #[serde(default)]
+    pub container: Option<String>,
+    #[serde(default)]
+    pub clip_start: Option<String>,
+    #[serde(default)]
+    pub clip_end: Option<String>,
+    #[serde(default)]
+    pub embed_subtitles: bool,
+    #[serde(default)]
+    pub strip_ts_headers: bool,
+    #[serde(default)]
+    pub speed_cap_kbps: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +94,41 @@ pub struct AddDownloadRequest {
     pub save_dir: Option<String>,
     pub connections: Option<usize>,
     pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub use_ytdlp: Option<bool>,
+    #[serde(default)]
+    pub quality: Option<String>,
+    #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub duplicate_rule: Option<String>,
+    #[serde(default)]
+    pub start_mode: Option<String>,
+    #[serde(default)]
+    pub schedule_time: Option<String>,
+    #[serde(default)]
+    pub container: Option<String>,
+    #[serde(default)]
+    pub clip_start: Option<String>,
+    #[serde(default)]
+    pub clip_end: Option<String>,
+    #[serde(default)]
+    pub embed_subtitles: Option<bool>,
+    #[serde(default)]
+    pub strip_ts_headers: Option<bool>,
+    #[serde(default)]
+    pub speed_cap_kbps: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DomainOverride {
+    pub domain: String,
+    pub max_threads: Option<usize>,
+    pub save_dir: Option<String>,
+    pub force_ytdlp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -118,6 +173,41 @@ pub struct AppSettings {
     pub auto_verify_sha256: bool,
     pub intercept_extensions: String,
     pub min_capture_size_kb: u64,
+    // Bandwidth & Speed Limiter
+    pub speed_limit_enabled: bool,
+    pub scheduled_speed_limit_enabled: bool,
+    pub scheduled_speed_start: String,
+    pub scheduled_speed_end: String,
+    pub scheduled_speed_limit_kbps: u64,
+    pub max_retries_per_segment: u32,
+    pub base_retry_delay_secs: u64,
+    pub connect_timeout_secs: u64,
+    // Proxy & TLS Transport
+    pub proxy_mode: String,
+    pub proxy_host: String,
+    pub proxy_port: u16,
+    pub proxy_username: String,
+    pub proxy_password: String,
+    pub http_transport_profile: String,
+    pub max_redirect_hops: usize,
+    // Temp Buffer & Disk Guard
+    pub temp_buffer_dir: String,
+    pub low_disk_auto_pause: bool,
+    pub low_disk_threshold_gb: u64,
+    pub preallocate_disk_space: bool,
+    // Media & Stream Engine
+    pub ytdlp_path: String,
+    pub ffmpeg_path: String,
+    pub hls_fragment_workers: usize,
+    pub auto_mux_av: bool,
+    pub sw_in_page_bridge: bool,
+    // Site Rules & Domain Exclusions
+    pub ignored_domains: Vec<String>,
+    pub domain_overrides: Vec<DomainOverride>,
+    // Post-Download & Queue Actions
+    pub post_all_downloads_action: String,
+    pub auto_cleanup_completed: bool,
+    pub auto_cleanup_days: u32,
 }
 
 impl Default for AppSettings {
@@ -152,8 +242,37 @@ impl Default for AppSettings {
             min_chunk_size_mb: 4,
             work_stealing: true,
             auto_verify_sha256: true,
-            intercept_extensions: "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, exe, dmg, pdf, bin".to_string(),
+            intercept_extensions: "iso, zip, tar.gz, tar.xz, 7z, mp4, mkv, m3u8, mpd, ts, exe, dmg, pdf, bin".to_string(),
             min_capture_size_kb: 2048,
+            speed_limit_enabled: false,
+            scheduled_speed_limit_enabled: false,
+            scheduled_speed_start: "09:00".to_string(),
+            scheduled_speed_end: "18:00".to_string(),
+            scheduled_speed_limit_kbps: 5120,
+            max_retries_per_segment: 5,
+            base_retry_delay_secs: 2,
+            connect_timeout_secs: 15,
+            proxy_mode: "system".to_string(),
+            proxy_host: String::new(),
+            proxy_port: 8080,
+            proxy_username: String::new(),
+            proxy_password: String::new(),
+            http_transport_profile: "reqwest".to_string(),
+            max_redirect_hops: 8,
+            temp_buffer_dir: String::new(),
+            low_disk_auto_pause: true,
+            low_disk_threshold_gb: 2,
+            preallocate_disk_space: false,
+            ytdlp_path: String::new(),
+            ffmpeg_path: String::new(),
+            hls_fragment_workers: 8,
+            auto_mux_av: true,
+            sw_in_page_bridge: true,
+            ignored_domains: vec!["localhost".to_string(), "127.0.0.1".to_string()],
+            domain_overrides: Vec::new(),
+            post_all_downloads_action: "none".to_string(),
+            auto_cleanup_completed: false,
+            auto_cleanup_days: 30,
         }
     }
 }

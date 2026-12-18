@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import { api } from "../services/tauriApi";
-import type { AppSettings, CloseBehavior } from "../types/download";
+import type { AppSettings, CloseBehavior, EngineHealthResult } from "../types/download";
 
 interface Props {
   settings: AppSettings;
   bridgeOk: boolean;
+  scrollTarget?: string | null;
   onSave: (next: AppSettings) => Promise<void>;
   onReset: () => Promise<void>;
 }
@@ -16,6 +17,7 @@ const EXTENSION_GROUPS: { label: string; exts: string[] }[] = [
   { label: "Archives", exts: ["zip", "rar", "7z", "tar", "gz", "tar.gz", "tar.xz"] },
   { label: "Disk / Installers", exts: ["iso", "dmg", "exe", "msi", "pkg", "deb", "rpm"] },
   { label: "Video", exts: ["mp4", "mkv", "avi", "mov", "webm", "flv"] },
+  { label: "Streaming Manifests", exts: ["m3u8", "mpd", "ts"] },
   { label: "Audio", exts: ["mp3", "wav", "flac", "aac", "ogg"] },
   { label: "Documents", exts: ["pdf", "docx", "xlsx", "pptx"] },
 ];
@@ -41,8 +43,40 @@ const Toggle: React.FC<{
   </button>
 );
 
-export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onReset }) => {
+export const SettingsPage: React.FC<Props> = ({
+  settings,
+  bridgeOk,
+  scrollTarget,
+  onSave,
+  onReset,
+}) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const [freeGb, setFreeGb] = useState<string | null>(null);
+  const [health, setHealth] = useState<EngineHealthResult | null>(null);
+  const [ytdlpMsg, setYtdlpMsg] = useState<string | null>(null);
+  const [updatingYtdlp, setUpdatingYtdlp] = useState(false);
+  const [newIgnoredDomain, setNewIgnoredDomain] = useState("");
+  const [newOverrideDomain, setNewOverrideDomain] = useState("");
+  const [newOverrideThreads, setNewOverrideThreads] = useState("8");
+  const [newOverrideForceYtdlp, setNewOverrideForceYtdlp] = useState(false);
+
+  useEffect(() => {
+    if (!draft.default_save_dir) return;
+    api
+      .getDiskSpace(draft.default_save_dir)
+      .then((d) => setFreeGb((d.free_bytes / 1024 ** 3).toFixed(1)))
+      .catch(() => setFreeGb(null));
+  }, [draft.default_save_dir]);
+
+  useEffect(() => {
+    api.checkEngineHealth().then(setHealth).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const el = document.getElementById(scrollTarget);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [scrollTarget]);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -212,22 +246,6 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onRe
                     <option value="ask">Ask Every Time</option>
                     <option value="exit">Exit Bolt DM</option>
                   </select>
-                </div>
-
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-label text-label-md text-on-surface">
-                      Completion Notifications
-                    </span>
-                    <span className="font-body text-body-sm text-on-surface-muted">
-                      Show toast and log entry when transfers complete
-                    </span>
-                  </div>
-                  <Toggle
-                    checked={draft.notify_on_complete}
-                    label="Completion Notifications"
-                    onChange={(v) => update("notify_on_complete", v)}
-                  />
                 </div>
               </div>
             </div>
@@ -437,7 +455,7 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onRe
           </section>
 
           {/* Section 2: Storage & Verification */}
-          <section className="col-span-6 bg-surface border border-border flex flex-col">
+          <section id="settings-storage" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
             <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
               <div className="flex items-center gap-2">
                 <Icon name="hard_drive" className="text-sm text-primary" />
@@ -445,8 +463,8 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onRe
                   Storage &amp; Verification
                 </h2>
               </div>
-              <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-                -- GB Free
+              <span className="font-mono text-mono-sm text-accent tabular-nums">
+                {freeGb ? `${freeGb} GB Free` : "-- GB Free"}
               </span>
             </header>
 
@@ -514,7 +532,7 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onRe
           </section>
 
           {/* Section 3: Browser Extension */}
-          <section className="col-span-6 bg-surface border border-border flex flex-col">
+          <section id="settings-extension" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
             <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
               <div className="flex items-center gap-2">
                 <Icon
@@ -641,7 +659,615 @@ export const SettingsPage: React.FC<Props> = ({ settings, bridgeOk, onSave, onRe
             </div>
           </section>
 
-          {/* Section 4: Scheduler & Automation */}
+          {/* Section 4a: Bandwidth & Speed Limiter */}
+          <section id="settings-bandwidth" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="speed" className="text-sm text-accent" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Bandwidth &amp; Speed Limiter
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                {draft.speed_limit_enabled && draft.speed_limit_kbps > 0
+                  ? `${(draft.speed_limit_kbps / 1024).toFixed(1)} MB/s`
+                  : "Unlimited"}
+              </span>
+            </header>
+            <div className="divide-y divide-border">
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">Global Speed Limit</span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Cap total throughput across all active transfers (MB/s)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    disabled={!draft.speed_limit_enabled}
+                    value={Number(((draft.speed_limit_kbps || 0) / 1024).toFixed(1))}
+                    onChange={(e) =>
+                      update("speed_limit_kbps", Math.max(0, Math.round(Number(e.target.value) * 1024)))
+                    }
+                    className="w-20 h-8 px-2 rounded-lg bg-canvas text-on-surface font-mono text-mono-md border border-border disabled:opacity-40"
+                  />
+                  <Toggle
+                    checked={draft.speed_limit_enabled}
+                    label="Global Speed Limit"
+                    onChange={(v) => update("speed_limit_enabled", v)}
+                  />
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">Scheduled Speed Limit</span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Apply alternate cap (MB/s) during peak hours
+                  </span>
+                </div>
+                <Toggle
+                  checked={draft.scheduled_speed_limit_enabled}
+                  label="Scheduled Speed Limit"
+                  onChange={(v) => update("scheduled_speed_limit_enabled", v)}
+                />
+              </div>
+              {draft.scheduled_speed_limit_enabled && (
+                <div className="p-4 flex items-center justify-between gap-3 bg-canvas/40">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      value={draft.scheduled_speed_start}
+                      onChange={(e) => update("scheduled_speed_start", e.target.value)}
+                      className="h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                    />
+                    <span className="text-on-surface-muted text-xs">to</span>
+                    <input
+                      type="time"
+                      value={draft.scheduled_speed_end}
+                      onChange={(e) => update("scheduled_speed_end", e.target.value)}
+                      className="h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={Number(((draft.scheduled_speed_limit_kbps || 0) / 1024).toFixed(1))}
+                      onChange={(e) =>
+                        update(
+                          "scheduled_speed_limit_kbps",
+                          Math.max(0, Math.round(Number(e.target.value) * 1024))
+                        )
+                      }
+                      className="w-20 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                    />
+                    <span className="font-mono text-mono-sm text-on-surface-muted">MB/s</span>
+                  </div>
+                </div>
+              )}
+              <div className="p-4 grid grid-cols-3 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-label-sm text-on-surface-muted">Max Retries</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={draft.max_retries_per_segment}
+                    onChange={(e) => update("max_retries_per_segment", Number(e.target.value))}
+                    className="h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-label-sm text-on-surface-muted">Base Delay (s)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={draft.base_retry_delay_secs}
+                    onChange={(e) => update("base_retry_delay_secs", Number(e.target.value))}
+                    className="h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-label-sm text-on-surface-muted">Timeout (s)</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={draft.connect_timeout_secs}
+                    onChange={(e) => update("connect_timeout_secs", Number(e.target.value))}
+                    className="h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface"
+                  />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4b: Proxy & TLS Transport */}
+          <section id="settings-proxy" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="vpn_lock" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Proxy &amp; TLS Transport
+                </h2>
+              </div>
+              <span className="font-mono text-mono-sm text-on-surface-subtle capitalize">
+                {draft.proxy_mode}
+              </span>
+            </header>
+            <div className="divide-y divide-border">
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">Proxy Mode</span>
+                <select
+                  value={draft.proxy_mode}
+                  onChange={(e) => update("proxy_mode", e.target.value as AppSettings["proxy_mode"])}
+                  className="h-8 px-2.5 rounded-lg bg-canvas border border-border text-on-surface text-label-md"
+                >
+                  <option value="system">System Proxy</option>
+                  <option value="direct">Direct (No Proxy)</option>
+                  <option value="custom">Custom HTTP / SOCKS5</option>
+                </select>
+              </div>
+              {draft.proxy_mode === "custom" && (
+                <div className="p-4 grid grid-cols-2 gap-2.5 bg-canvas/40">
+                  <input
+                    type="text"
+                    value={draft.proxy_host}
+                    onChange={(e) => update("proxy_host", e.target.value)}
+                    placeholder="Host (e.g. 127.0.0.1)"
+                    className="h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <input
+                    type="number"
+                    value={draft.proxy_port}
+                    onChange={(e) => update("proxy_port", Number(e.target.value))}
+                    placeholder="Port (8080)"
+                    className="h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <input
+                    type="text"
+                    value={draft.proxy_username}
+                    onChange={(e) => update("proxy_username", e.target.value)}
+                    placeholder="Username (optional)"
+                    className="h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <input
+                    type="password"
+                    value={draft.proxy_password}
+                    onChange={(e) => update("proxy_password", e.target.value)}
+                    placeholder="Password (optional)"
+                    className="h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                </div>
+              )}
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">HTTP Transport Profile</span>
+                <select
+                  value={draft.http_transport_profile}
+                  onChange={(e) =>
+                    update(
+                      "http_transport_profile",
+                      e.target.value as AppSettings["http_transport_profile"]
+                    )
+                  }
+                  className="h-8 px-2.5 rounded-lg bg-canvas border border-border text-on-surface text-label-md"
+                >
+                  <option value="reqwest">Standard Rust (reqwest)</option>
+                  <option value="browser">Browser Impersonation</option>
+                </select>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">Max Redirect Hops</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  value={draft.max_redirect_hops}
+                  onChange={(e) => update("max_redirect_hops", Number(e.target.value))}
+                  className="w-20 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4c: Temporary Segment Buffer & Disk Guard */}
+          <section id="settings-temp-buffer" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="sd_storage" className="text-sm text-accent" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Temporary Buffer &amp; Disk Guard
+                </h2>
+              </div>
+            </header>
+            <div className="divide-y divide-border">
+              <div className="p-4 flex flex-col gap-2">
+                <span className="font-label text-label-md text-on-surface">
+                  Temporary Buffer Directory (.part / .seg)
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draft.temp_buffer_dir}
+                    onChange={(e) => update("temp_buffer_dir", e.target.value)}
+                    placeholder="Same as destination folder"
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const dir = await api.pickFolder(draft.temp_buffer_dir || draft.default_save_dir);
+                      if (dir) update("temp_buffer_dir", dir);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-surface-active border border-border text-label-sm text-on-surface hover:border-primary"
+                  >
+                    Browse
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">Low-Disk Auto-Pause</span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Pause active transfers if free space drops below threshold (GB)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    disabled={!draft.low_disk_auto_pause}
+                    value={draft.low_disk_threshold_gb}
+                    onChange={(e) => update("low_disk_threshold_gb", Number(e.target.value))}
+                    className="w-16 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface disabled:opacity-40"
+                  />
+                  <Toggle
+                    checked={draft.low_disk_auto_pause}
+                    label="Low-Disk Auto-Pause"
+                    onChange={(v) => update("low_disk_auto_pause", v)}
+                  />
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">Pre-Allocate Disk Space</span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Reserve final file size before segment writes to reduce fragmentation
+                  </span>
+                </div>
+                <Toggle
+                  checked={draft.preallocate_disk_space}
+                  label="Pre-Allocate Disk Space"
+                  onChange={(v) => update("preallocate_disk_space", v)}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4d: Media & Stream Engine */}
+          <section id="settings-media" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="movie" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Media &amp; Stream Engine
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={updatingYtdlp}
+                onClick={async () => {
+                  setUpdatingYtdlp(true);
+                  setYtdlpMsg(null);
+                  try {
+                    const msg = await api.updateYtdlp();
+                    setYtdlpMsg(msg);
+                    api.checkEngineHealth().then(setHealth).catch(() => {});
+                  } catch (err) {
+                    setYtdlpMsg(String(err));
+                  } finally {
+                    setUpdatingYtdlp(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-primary-container border border-primary/50 text-[11px] font-medium text-on-primary-container hover:opacity-90 disabled:opacity-40"
+              >
+                {updatingYtdlp ? "Updating…" : "Update yt-dlp"}
+              </button>
+            </header>
+            <div className="divide-y divide-border">
+              <div className="p-4 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-md text-on-surface">yt-dlp Path</span>
+                  <span className="font-mono text-[11px] text-accent">
+                    {health?.ytdlp_version ?? "Not detected"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draft.ytdlp_path}
+                    onChange={(e) => update("ytdlp_path", e.target.value)}
+                    placeholder="Auto (yt-dlp in PATH)"
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const f = await api.pickFile([{ name: "Executable", extensions: ["exe"] }]);
+                      if (f) update("ytdlp_path", f);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-surface-active border border-border text-label-sm text-on-surface"
+                  >
+                    Browse
+                  </button>
+                </div>
+                {ytdlpMsg && <p className="font-mono text-[11px] text-on-surface-muted">{ytdlpMsg}</p>}
+              </div>
+              <div className="p-4 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-md text-on-surface">FFmpeg Path</span>
+                  <span className="font-mono text-[11px] text-accent truncate max-w-[180px]">
+                    {health?.ffmpeg_version ? "Detected" : "Not detected"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draft.ffmpeg_path}
+                    onChange={(e) => update("ffmpeg_path", e.target.value)}
+                    placeholder="Auto (ffmpeg in PATH)"
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const f = await api.pickFile([{ name: "Executable", extensions: ["exe"] }]);
+                      if (f) update("ffmpeg_path", f);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-surface-active border border-border text-label-sm text-on-surface"
+                  >
+                    Browse
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">HLS/DASH Fragment Workers</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={32}
+                  value={draft.hls_fragment_workers}
+                  onChange={(e) => update("hls_fragment_workers", Number(e.target.value))}
+                  className="w-20 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface"
+                />
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">Auto-Mux Audio + Video</span>
+                <Toggle
+                  checked={draft.auto_mux_av}
+                  label="Auto-Mux Audio + Video"
+                  onChange={(v) => update("auto_mux_av", v)}
+                />
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <span className="font-label text-label-md text-on-surface">
+                  ServiceWorker In-Page Bridge
+                </span>
+                <Toggle
+                  checked={draft.sw_in_page_bridge}
+                  label="ServiceWorker In-Page Bridge"
+                  onChange={(v) => update("sw_in_page_bridge", v)}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4e: Site Rules & Domain Exclusions */}
+          <section id="settings-site-rules" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="public_off" className="text-sm text-warning" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Site Rules &amp; Domain Exclusions
+                </h2>
+              </div>
+            </header>
+            <div className="divide-y divide-border p-4 flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                <span className="font-label text-label-md text-on-surface">Ignored Domains</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newIgnoredDomain}
+                    onChange={(e) => setNewIgnoredDomain(e.target.value)}
+                    placeholder="e.g. localhost or internal.corp"
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = newIgnoredDomain.trim().toLowerCase();
+                      if (!d || draft.ignored_domains.includes(d)) return;
+                      update("ignored_domains", [...draft.ignored_domains, d]);
+                      setNewIgnoredDomain("");
+                    }}
+                    className="h-8 px-3 rounded-lg bg-surface-active border border-border text-label-sm text-on-surface"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(draft.ignored_domains ?? []).map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-canvas border border-border font-mono text-[11px] text-on-surface-muted"
+                    >
+                      {d}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          update(
+                            "ignored_domains",
+                            draft.ignored_domains.filter((x) => x !== d)
+                          )
+                        }
+                        className="hover:text-error"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 flex flex-col gap-2">
+                <span className="font-label text-label-md text-on-surface">Per-Domain Overrides</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newOverrideDomain}
+                    onChange={(e) => setNewOverrideDomain(e.target.value)}
+                    placeholder="domain.com"
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={32}
+                    value={newOverrideThreads}
+                    onChange={(e) => setNewOverrideThreads(e.target.value)}
+                    title="Max threads"
+                    className="w-14 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface"
+                  />
+                  <label className="inline-flex items-center gap-1 text-[11px] text-on-surface-muted shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={newOverrideForceYtdlp}
+                      onChange={(e) => setNewOverrideForceYtdlp(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-border-strong bg-canvas text-primary"
+                    />
+                    yt-dlp
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = newOverrideDomain.trim().toLowerCase();
+                      if (!d) return;
+                      update("domain_overrides", [
+                        ...(draft.domain_overrides ?? []).filter((o) => o.domain !== d),
+                        {
+                          domain: d,
+                          max_threads: Number(newOverrideThreads) || undefined,
+                          force_ytdlp: newOverrideForceYtdlp,
+                        },
+                      ]);
+                      setNewOverrideDomain("");
+                    }}
+                    className="h-8 px-3 rounded-lg bg-surface-active border border-border text-label-sm text-on-surface"
+                  >
+                    Add
+                  </button>
+                </div>
+                {(draft.domain_overrides ?? []).map((rule) => (
+                  <div
+                    key={rule.domain}
+                    className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-canvas border border-border font-mono text-[11.5px]"
+                  >
+                    <span className="text-on-surface">{rule.domain}</span>
+                    <div className="flex items-center gap-2 text-on-surface-muted">
+                      <span>{rule.max_threads ?? "default"}T</span>
+                      {rule.force_ytdlp && <span className="text-accent">yt-dlp</span>}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          update(
+                            "domain_overrides",
+                            draft.domain_overrides.filter((o) => o.domain !== rule.domain)
+                          )
+                        }
+                        className="hover:text-error"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4f: Post-Download & Queue Actions */}
+          <section id="settings-post-actions" className="col-span-6 bg-surface border border-border rounded-2xl overflow-hidden flex flex-col">
+            <header className="px-4 py-3 border-b border-border flex items-center justify-between bg-canvas">
+              <div className="flex items-center gap-2">
+                <Icon name="power_settings_new" className="text-sm text-primary" />
+                <h2 className="font-title text-title-md text-on-surface">
+                  Post-Download Actions
+                </h2>
+              </div>
+            </header>
+            <div className="divide-y divide-border">
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    When All Downloads Finish
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Power actions show a 30s cancelable countdown toast
+                  </span>
+                </div>
+                <select
+                  value={draft.post_all_downloads_action}
+                  onChange={(e) =>
+                    update(
+                      "post_all_downloads_action",
+                      e.target.value as AppSettings["post_all_downloads_action"]
+                    )
+                  }
+                  className="h-8 px-2.5 rounded-lg bg-canvas border border-border text-on-surface text-label-md"
+                >
+                  <option value="none">Do Nothing</option>
+                  <option value="sound">Play Sound</option>
+                  <option value="sleep">Sleep PC</option>
+                  <option value="hibernate">Hibernate</option>
+                  <option value="shutdown">Shutdown</option>
+                </select>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Auto-Cleanup Completed List
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    Remove completed entries older than X days (never deletes files)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    disabled={!draft.auto_cleanup_completed}
+                    value={draft.auto_cleanup_days}
+                    onChange={(e) => update("auto_cleanup_days", Number(e.target.value))}
+                    className="w-16 h-8 px-2 rounded-lg bg-canvas border border-border font-mono text-mono-md text-on-surface disabled:opacity-40"
+                  />
+                  <Toggle
+                    checked={draft.auto_cleanup_completed}
+                    label="Auto-Cleanup Completed List"
+                    onChange={(v) => update("auto_cleanup_completed", v)}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
           {/* Section 5: Reset & Maintenance */}
           <section className="col-span-12 bg-surface border border-border p-4 flex items-center justify-between gap-4">
             <div className="flex flex-col gap-0.5">

@@ -176,6 +176,17 @@ pub fn run() {
             commands::open_extension_folder,
             commands::reset_settings,
             commands::execute_post_action,
+            commands::update_download,
+            commands::probe_url_info,
+            commands::rename_download_file,
+            commands::move_download_file,
+            commands::delete_download_with_file,
+            commands::verify_file_sha256,
+            commands::check_engine_health,
+            commands::update_ytdlp,
+            commands::export_download_list,
+            commands::import_urls_from_file,
+            commands::open_diagnostics_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bolt DM");

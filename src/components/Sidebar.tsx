@@ -25,6 +25,8 @@ interface Props {
   counts: Counts;
   driveLabel: string;
   diskSpace: { total_bytes: number; free_bytes: number } | null;
+  showDiskWidget?: boolean;
+  onOpenStorageSettings?: () => void;
 }
 
 const CATEGORIES: [CategoryKey, string, string][] = [
@@ -41,6 +43,8 @@ export const Sidebar: React.FC<Props> = ({
   counts,
   driveLabel,
   diskSpace,
+  showDiskWidget = true,
+  onOpenStorageSettings,
 }) => {
   const [allExpanded, setAllExpanded] = useState(true);
 
@@ -207,6 +211,7 @@ export const Sidebar: React.FC<Props> = ({
       </div>
 
       {/* Bottom Disk Space Card */}
+      {showDiskWidget && (
       <div className="bg-surface/90 border border-border rounded-2xl p-4 flex flex-col items-center gap-3 shrink-0">
         <div className="w-full flex items-center justify-between">
           <span className="flex items-center gap-2 text-on-surface">
@@ -281,12 +286,13 @@ export const Sidebar: React.FC<Props> = ({
 
         <button
           type="button"
-          onClick={() => onView("settings")}
+          onClick={() => (onOpenStorageSettings ? onOpenStorageSettings() : onView("settings"))}
           className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#2DD4BF] via-[#6366F1] to-[#A855F7] text-white font-label text-[13px] font-medium hover:opacity-90 transition-opacity shadow-[0_4px_20px_rgba(139,92,246,0.28)]"
         >
           Storage Settings
         </button>
       </div>
+      )}
     </aside>
   );
 };

@@ -6,8 +6,15 @@ import { Inspector } from "./components/Inspector";
 import { NotificationDrawer } from "./components/NotificationDrawer";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar, type CategoryKey, type Counts, type View } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { TopBar, type ColumnKey, type RowDensity, type SortKey, type TopBarMenuActions } from "./components/TopBar";
 import { TransferTable } from "./components/TransferTable";
+import {
+  AboutModal,
+  BatchAddModal,
+  EngineHealthModal,
+  RenameModal,
+  ShortcutsModal,
+} from "./components/UtilityModals";
 import { useNotifications } from "./hooks/useNotifications";
 import { api } from "./services/tauriApi";
 import type {
@@ -54,6 +61,40 @@ export const App: React.FC = () => {
   const [omniErr, setOmniErr] = useState(false);
   const [search, setSearch] = useState("");
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [showDiskWidget, setShowDiskWidget] = useState(true);
+  const [sortBy, setSortBy] = useState<SortKey>("date");
+  const [rowDensity, setRowDensity] = useState<RowDensity>("comfortable");
+  const [settingsScrollTarget, setSettingsScrollTarget] = useState<string | null>(null);
+  const [editTask, setEditTask] = useState<DownloadTask | null>(null);
+  const [showBatchAdd, setShowBatchAdd] = useState(false);
+  const [showHealth, setShowHealth] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
+  const [renameTask, setRenameTask] = useState<DownloadTask | null>(null);
+  const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem("boltdm_columns");
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      name: true,
+      size: true,
+      progress: true,
+      speed: true,
+      status: true,
+      eta: true,
+      threads: false,
+      engine: false,
+      modified: true,
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("boltdm_columns", JSON.stringify(visibleColumns));
+    } catch {}
+  }, [visibleColumns]);
   const [bridgeOk, setBridgeOk] = useState(false);
   const [history, setHistory] = useState<History>({ total: [], byId: {} });
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -375,7 +416,7 @@ export const App: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return tasks.filter((t) => {
+    const list = tasks.filter((t) => {
       if (q && !t.filename.toLowerCase().includes(q) && !t.url.toLowerCase().includes(q)) {
         return false;
       }
@@ -385,7 +426,13 @@ export const App: React.FC = () => {
       if (view.startsWith("cat:")) return t.category === view.slice(4);
       return true;
     });
-  }, [tasks, view, search]);
+    return [...list].sort((a, b) => {
+      if (sortBy === "name") return a.filename.localeCompare(b.filename);
+      if (sortBy === "size") return (b.total_size ?? 0) - (a.total_size ?? 0);
+      if (sortBy === "status") return a.status.localeCompare(b.status);
+      return b.created_at.localeCompare(a.created_at);
+    });
+  }, [tasks, view, search, sortBy]);
 
   const totalSpeed = useMemo(
     () =>
@@ -398,12 +445,227 @@ export const App: React.FC = () => {
   const selectedTask =
     tasks.find((t) => t.id === selectedId) ?? filtered[0] ?? null;
 
-  const handleAdd = async (req: AddDownloadRequest) => {
+  const handleAddOrEdit = async (req: AddDownloadRequest, editId?: string) => {
+    if (editId) {
+      const updated = await api.updateDownload(editId, req);
+      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      return;
+    }
     const created = await api.addDownload(req);
     localAddedIdsRef.current.add(created.id);
     setTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
     setSelectedId(created.id);
   };
+
+  const openSettingsAt = (sectionId?: string) => {
+    setView("settings");
+    setSettingsScrollTarget(sectionId ?? null);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (/^https?:\/\//i.test(text)) {
+        setOmni(text);
+        setShowAdd(true);
+      }
+    } catch {}
+  };
+
+  const menuActions: TopBarMenuActions = {
+    onAddNewUrl: () => {
+      setEditTask(null);
+      setShowAdd(true);
+    },
+    onBatchAddUrls: () => setShowBatchAdd(true),
+    onPasteAndStart: handlePasteFromClipboard,
+    onImportFromFile: async () => {
+      const path = await api.pickFile([{ name: "URL List / Playlist", extensions: ["txt", "m3u8"] }]);
+      if (!path) return;
+      const urls = await api.importUrlsFromFile(path).catch(() => []);
+      for (const u of urls) {
+        await handleAddOrEdit({ url: u }).catch(console.error);
+      }
+    },
+    onExportList: async () => {
+      const path = await api.saveFile("bolt-dm-downloads.json", [
+        { name: "JSON", extensions: ["json"] },
+        { name: "Text URLs", extensions: ["txt"] },
+      ]);
+      if (path) await api.exportDownloadList(path).catch(console.error);
+    },
+    onExit: () => api.quitApp().catch(console.error),
+    hasSelectedTask: !!selectedTask,
+    selectedCompleted: selectedTask?.status === "completed",
+    onOpenFile: () => {
+      if (selectedTask) {
+        api.openFile(`${selectedTask.save_dir}\\${selectedTask.filename}`).catch(console.error);
+      }
+    },
+    onOpenFolder: () => {
+      if (selectedTask) {
+        api.revealFile(`${selectedTask.save_dir}\\${selectedTask.filename}`).catch(console.error);
+      }
+    },
+    onCopyUrl: () => {
+      if (selectedTask) navigator.clipboard.writeText(selectedTask.url).catch(console.error);
+    },
+    onRenameFile: () => {
+      if (selectedTask) setRenameTask(selectedTask);
+    },
+    onMoveFile: async () => {
+      if (!selectedTask) return;
+      const dir = await api.pickFolder(selectedTask.save_dir);
+      if (dir) {
+        const updated = await api.moveDownloadFile(selectedTask.id, dir).catch(() => null);
+        if (updated) setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      }
+    },
+    onVerifySha256: async () => {
+      if (!selectedTask) return;
+      try {
+        const hash = await api.verifyFileSha256(`${selectedTask.save_dir}\\${selectedTask.filename}`);
+        pushNotification(
+          {
+            category: "system",
+            tone: "success",
+            badge: "SHA-256 Verified",
+            title: selectedTask.filename,
+            meta: hash,
+            logMeta: hash,
+            actions: [],
+          },
+          { showToast: true, prefs: { os: false, sound: false } }
+        );
+      } catch (err) {
+        pushNotification(
+          {
+            category: "error",
+            tone: "error",
+            badge: "Checksum Error",
+            title: selectedTask.filename,
+            meta: String(err),
+            logMeta: String(err),
+            actions: [],
+          },
+          { showToast: true, prefs: { os: false, sound: false } }
+        );
+      }
+    },
+    onRemoveFromList: () => {
+      if (selectedTask) handleRemove(selectedTask.id);
+    },
+    onDeleteFromDisk: () => {
+      if (!selectedTask) return;
+      if (confirm(`Delete "${selectedTask.filename}" from disk permanently?`)) {
+        api.deleteDownloadWithFile(selectedTask.id).catch(console.error);
+        setTasks((prev) => prev.filter((t) => t.id !== selectedTask.id));
+      }
+    },
+    onResumeSelected: () => {
+      if (checkedIds.size > 0) {
+        checkedIds.forEach((id) => api.resumeDownload(id).catch(console.error));
+      } else if (selectedTask) {
+        api.resumeDownload(selectedTask.id).catch(console.error);
+      } else {
+        resumeAll();
+      }
+    },
+    onPauseSelected: () => {
+      if (checkedIds.size > 0) {
+        checkedIds.forEach((id) => api.pauseDownload(id).catch(console.error));
+      } else if (selectedTask) {
+        api.pauseDownload(selectedTask.id).catch(console.error);
+      }
+    },
+    onStopAll: () => api.pauseAllDownloads().catch(console.error),
+    onRedownloadSelected: () => {
+      if (selectedTask) {
+        setEditTask(selectedTask);
+        setShowAdd(true);
+      }
+    },
+    onClearCompleted: () => {
+      tasks
+        .filter((t) => t.status === "completed")
+        .forEach((t) => handleRemove(t.id));
+    },
+    onClearFailed: () => {
+      tasks
+        .filter((t) => IS_FAILED.includes(t.status))
+        .forEach((t) => handleRemove(t.id));
+    },
+    speedLimitKbps: settings?.speed_limit_enabled ? settings.speed_limit_kbps : 0,
+    onSetSpeedLimit: async (kbps: number) => {
+      if (!settings) return;
+      const next: AppSettings = {
+        ...settings,
+        speed_limit_enabled: kbps > 0,
+        speed_limit_kbps: kbps,
+      };
+      await handleSaveSettings(next);
+    },
+    onOpenSettings: openSettingsAt,
+    sidebarVisible,
+    onToggleSidebar: () => setSidebarVisible((v) => !v),
+    inspectorOpen,
+    onToggleInspector: () => setInspectorOpen((v) => !v),
+    showDiskWidget,
+    onToggleDiskWidget: () => setShowDiskWidget((v) => !v),
+    visibleColumns,
+    onToggleColumn: (col) =>
+      setVisibleColumns((prev) => ({ ...prev, [col]: !prev[col] })),
+    sortBy,
+    onSetSortBy: setSortBy,
+    rowDensity,
+    onSetRowDensity: setRowDensity,
+    onCheckHealth: () => setShowHealth(true),
+    onOpenShortcuts: () => setShowShortcuts(true),
+    onOpenDiagnosticsFolder: () => api.openDiagnosticsFolder().catch(console.error),
+    onCheckUpdates: () => setShowHealth(true),
+    onOpenAbout: () => setShowAbout(true),
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setShowBatchAdd(true);
+      } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setEditTask(null);
+        setShowAdd(true);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarVisible((v) => !v);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setInspectorOpen((v) => !v);
+      } else if (e.ctrlKey && e.key === ",") {
+        e.preventDefault();
+        openSettingsAt();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "o" && selectedTask) {
+        e.preventDefault();
+        api.revealFile(`${selectedTask.save_dir}\\${selectedTask.filename}`).catch(console.error);
+      } else if (!inInput && e.key === "F2" && selectedTask) {
+        e.preventDefault();
+        setRenameTask(selectedTask);
+      } else if (!inInput && e.key === "Delete" && selectedTask) {
+        e.preventDefault();
+        if (e.shiftKey) menuActions.onDeleteFromDisk();
+        else handleRemove(selectedTask.id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedTask]);
 
   const handleNotificationAction = useCallback(
     (notification: AppNotification, action: NotificationActionType) => {
@@ -453,12 +715,17 @@ export const App: React.FC = () => {
 
   // Show exit-confirm modal when close_behavior is "ask" (Rust always cancels the raw close)
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
+    let unlistenSettings: (() => void) | undefined;
     api.onExitConfirmRequested(() => setShowExitConfirm(true)).then((fn) => {
-      unlisten = fn;
+      unlistenExit = fn;
+    });
+    api.onOpenSettingsRequested(() => setView("settings")).then((fn) => {
+      unlistenSettings = fn;
     });
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenExit) unlistenExit();
+      if (unlistenSettings) unlistenSettings();
     };
   }, []);
 
@@ -568,22 +835,27 @@ export const App: React.FC = () => {
         appName={APP_NAME}
         search={search}
         onSearchChange={setSearch}
-        onNewDownload={() => setShowAdd(true)}
-        onShowAll={() => setView("all")}
-        onOpenSettings={() => setView("settings")}
         unreadNotifications={unreadCount}
         notificationsOpen={drawerOpen}
         onToggleNotifications={() => setDrawerOpen((o) => !o)}
+        actions={menuActions}
       />
 
-      <div className="flex-1 grid min-h-0" style={{ gridTemplateColumns: "256px 1fr" }}>
-        <Sidebar
-          view={view}
-          onView={setView}
-          counts={counts}
-          driveLabel={driveLabel}
-          diskSpace={diskSpace}
-        />
+      <div
+        className="flex-1 grid min-h-0"
+        style={{ gridTemplateColumns: sidebarVisible ? "256px 1fr" : "1fr" }}
+      >
+        {sidebarVisible && (
+          <Sidebar
+            view={view}
+            onView={setView}
+            counts={counts}
+            driveLabel={driveLabel}
+            diskSpace={diskSpace}
+            showDiskWidget={showDiskWidget}
+            onOpenStorageSettings={() => openSettingsAt("settings-temp-buffer")}
+          />
+        )}
 
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
           {view !== "settings" && (
@@ -676,7 +948,14 @@ export const App: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setView("settings")}
+                  onClick={() => {
+                    if (selectedTask) {
+                      setEditTask(selectedTask);
+                      setShowAdd(true);
+                    } else {
+                      openSettingsAt();
+                    }
+                  }}
                   className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
                 >
                   <Icon name="settings" className="text-lg" />
@@ -690,6 +969,7 @@ export const App: React.FC = () => {
               <SettingsPage
                 settings={settings}
                 bridgeOk={bridgeOk}
+                scrollTarget={settingsScrollTarget}
                 onSave={handleSaveSettings}
                 onReset={handleResetSettings}
               />
@@ -729,6 +1009,8 @@ export const App: React.FC = () => {
                     setInspectorOpen(true);
                   }}
                   totalSpeed={totalSpeed}
+                  visibleColumns={visibleColumns}
+                  rowDensity={rowDensity}
                 />
               </section>
               <Inspector
@@ -744,9 +1026,44 @@ export const App: React.FC = () => {
 
       {showAdd && settings && (
         <AddDownloadModal
-          settings={settings}
-          onClose={() => setShowAdd(false)}
-          onSubmit={handleAdd}
+          defaultSaveDir={settings.default_save_dir}
+          defaultConnections={settings.default_connections}
+          initialUrl={editTask ? editTask.url : omni}
+          editTask={editTask}
+          onClose={() => {
+            setShowAdd(false);
+            setEditTask(null);
+          }}
+          onSubmit={handleAddOrEdit}
+        />
+      )}
+
+      {showBatchAdd && (
+        <BatchAddModal
+          onClose={() => setShowBatchAdd(false)}
+          onSubmit={async (urls) => {
+            for (const u of urls) {
+              await handleAddOrEdit({ url: u }).catch(console.error);
+            }
+          }}
+        />
+      )}
+
+      {showHealth && <EngineHealthModal onClose={() => setShowHealth(false)} />}
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+      {renameTask && (
+        <RenameModal
+          initialName={renameTask.filename}
+          onClose={() => setRenameTask(null)}
+          onConfirm={async (newName) => {
+            const updated = await api
+              .renameDownloadFile(renameTask.id, newName)
+              .catch(() => null);
+            if (updated) {
+              setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+            }
+          }}
         />
       )}
 

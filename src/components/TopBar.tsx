@@ -1,33 +1,139 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
+
+export type SortKey = "date" | "name" | "size" | "status";
+export type RowDensity = "compact" | "comfortable";
+export type ColumnKey =
+  | "name"
+  | "size"
+  | "progress"
+  | "speed"
+  | "status"
+  | "eta"
+  | "threads"
+  | "engine"
+  | "modified";
+
+export interface TopBarMenuActions {
+  // Tasks
+  onAddNewUrl: () => void;
+  onBatchAddUrls: () => void;
+  onPasteAndStart: () => void;
+  onImportFromFile: () => void;
+  onExportList: () => void;
+  onExit: () => void;
+  // File
+  hasSelectedTask: boolean;
+  selectedCompleted: boolean;
+  onOpenFile: () => void;
+  onOpenFolder: () => void;
+  onCopyUrl: () => void;
+  onRenameFile: () => void;
+  onMoveFile: () => void;
+  onVerifySha256: () => void;
+  onRemoveFromList: () => void;
+  onDeleteFromDisk: () => void;
+  // Downloads
+  onResumeSelected: () => void;
+  onPauseSelected: () => void;
+  onStopAll: () => void;
+  onRedownloadSelected: () => void;
+  onClearCompleted: () => void;
+  onClearFailed: () => void;
+  speedLimitKbps: number;
+  onSetSpeedLimit: (kbps: number) => void;
+  onOpenSettings: (sectionId?: string) => void;
+  // View
+  sidebarVisible: boolean;
+  onToggleSidebar: () => void;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+  showDiskWidget: boolean;
+  onToggleDiskWidget: () => void;
+  visibleColumns: Record<ColumnKey, boolean>;
+  onToggleColumn: (col: ColumnKey) => void;
+  sortBy: SortKey;
+  onSetSortBy: (s: SortKey) => void;
+  rowDensity: RowDensity;
+  onSetRowDensity: (d: RowDensity) => void;
+  // Help
+  onCheckHealth: () => void;
+  onOpenShortcuts: () => void;
+  onOpenDiagnosticsFolder: () => void;
+  onCheckUpdates: () => void;
+  onOpenAbout: () => void;
+}
 
 interface Props {
   appName: string;
   search: string;
   onSearchChange: (v: string) => void;
-  onNewDownload: () => void;
-  onShowAll: () => void;
-  onOpenSettings: () => void;
   unreadNotifications: number;
   notificationsOpen: boolean;
   onToggleNotifications: () => void;
+  actions: TopBarMenuActions;
 }
 
-const MENU_BTN =
-  "text-[13px] font-medium text-on-surface-muted hover:text-on-surface transition-colors px-1 py-0.5 rounded";
+type MenuId = "tasks" | "file" | "downloads" | "view" | "help";
+
+const ITEM_CLS =
+  "w-full flex items-center justify-between gap-4 px-3 py-1.5 rounded-lg text-[12.5px] text-on-surface hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none transition-colors text-left";
+const SEP = <div className="my-1 border-t border-[#2A2A38]" />;
+
+const COLUMN_LABELS: Array<[ColumnKey, string]> = [
+  ["name", "Name"],
+  ["size", "Size"],
+  ["progress", "Progress %"],
+  ["speed", "Speed"],
+  ["status", "Status"],
+  ["eta", "Time Left"],
+  ["threads", "Threads"],
+  ["engine", "Source Engine"],
+  ["modified", "Last Modified"],
+];
 
 export const TopBar: React.FC<Props> = ({
   appName,
   search,
   onSearchChange,
-  onNewDownload,
-  onShowAll,
-  onOpenSettings,
   unreadNotifications,
   notificationsOpen,
   onToggleNotifications,
+  actions,
 }) => {
+  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
+  const [subMenu, setSubMenu] = useState<"speed" | "columns" | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+        setSubMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+        setSubMenu(null);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [openMenu]);
+
+  const run = (fn: () => void) => {
+    setOpenMenu(null);
+    setSubMenu(null);
+    fn();
+  };
+
   const handleClose = () => {
     try {
       getCurrentWindow().close().catch(console.error);
@@ -44,8 +150,31 @@ export const TopBar: React.FC<Props> = ({
     } catch {}
   };
 
+  const menuBtn = (id: MenuId, label: string) => (
+    <button
+      type="button"
+      onClick={() => {
+        setOpenMenu((cur) => (cur === id ? null : id));
+        setSubMenu(null);
+      }}
+      onMouseEnter={() => {
+        if (openMenu && openMenu !== id) {
+          setOpenMenu(id);
+          setSubMenu(null);
+        }
+      }}
+      className={`text-[13px] font-medium px-2 py-1 rounded-lg transition-colors ${
+        openMenu === id
+          ? "bg-surface-active text-on-surface"
+          : "text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
   return (
-    <header className="bg-canvas border-b border-border/70 shrink-0 z-20 select-none">
+    <header className="bg-canvas border-b border-border/70 shrink-0 z-30 select-none">
       {/* Row 1: Custom Frameless Title Bar */}
       <div
         data-tauri-drag-region
@@ -92,24 +221,339 @@ export const TopBar: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Row 2: Menu Bar + Search in the List */}
+      {/* Row 2: Native-feeling Menu Bar + Search in the List */}
       <div className="h-12 px-5 pb-2 flex items-center justify-between gap-4">
-        <nav aria-label="Application menu" className="flex items-center gap-5">
-          <button type="button" onClick={onNewDownload} className={MENU_BTN}>
-            Tasks
-          </button>
-          <button type="button" onClick={onNewDownload} className={MENU_BTN}>
-            File
-          </button>
-          <button type="button" onClick={onShowAll} className={MENU_BTN}>
-            Downloads
-          </button>
-          <button type="button" onClick={onToggleNotifications} className={MENU_BTN}>
-            View
-          </button>
-          <button type="button" onClick={onOpenSettings} className={MENU_BTN}>
-            Help
-          </button>
+        <nav
+          ref={navRef}
+          aria-label="Application menu"
+          className="relative flex items-center gap-1"
+        >
+          {/* Tasks */}
+          <div className="relative">
+            {menuBtn("tasks", "Tasks")}
+            {openMenu === "tasks" && (
+              <div className="absolute left-0 top-full mt-1 w-64 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 z-50">
+                <button type="button" onClick={() => run(actions.onAddNewUrl)} className={ITEM_CLS}>
+                  <span>Add New URL…</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+N</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onBatchAddUrls)} className={ITEM_CLS}>
+                  <span>Batch Add URLs…</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+Shift+N</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onPasteAndStart)} className={ITEM_CLS}>
+                  <span>Paste &amp; Start from Clipboard</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+V</span>
+                </button>
+                {SEP}
+                <button type="button" onClick={() => run(actions.onImportFromFile)} className={ITEM_CLS}>
+                  <span>Import from Text / .m3u8…</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onExportList)} className={ITEM_CLS}>
+                  <span>Export Download List…</span>
+                </button>
+                {SEP}
+                <button type="button" onClick={() => run(actions.onExit)} className={`${ITEM_CLS} hover:text-error`}>
+                  <span>Exit</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Alt+F4</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* File */}
+          <div className="relative">
+            {menuBtn("file", "File")}
+            {openMenu === "file" && (
+              <div className="absolute left-0 top-full mt-1 w-64 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 z-50">
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask || !actions.selectedCompleted}
+                  onClick={() => run(actions.onOpenFile)}
+                  className={ITEM_CLS}
+                >
+                  <span>Open File</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Enter</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onOpenFolder)}
+                  className={ITEM_CLS}
+                >
+                  <span>Open Containing Folder</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+O</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onCopyUrl)}
+                  className={ITEM_CLS}
+                >
+                  <span>Copy Source URL</span>
+                </button>
+                {SEP}
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onRenameFile)}
+                  className={ITEM_CLS}
+                >
+                  <span>Rename Output File…</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">F2</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onMoveFile)}
+                  className={ITEM_CLS}
+                >
+                  <span>Move File to Folder…</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask || !actions.selectedCompleted}
+                  onClick={() => run(actions.onVerifySha256)}
+                  className={ITEM_CLS}
+                >
+                  <span>Verify SHA-256 Checksum</span>
+                </button>
+                {SEP}
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onRemoveFromList)}
+                  className={ITEM_CLS}
+                >
+                  <span>Remove from List</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Del</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onDeleteFromDisk)}
+                  className={`${ITEM_CLS} hover:text-error`}
+                >
+                  <span>Delete File from Disk</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Shift+Del</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Downloads */}
+          <div className="relative">
+            {menuBtn("downloads", "Downloads")}
+            {openMenu === "downloads" && (
+              <div className="absolute left-0 top-full mt-1 w-64 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 z-50">
+                <button type="button" onClick={() => run(actions.onResumeSelected)} className={ITEM_CLS}>
+                  <span>Resume Selected</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onPauseSelected)}
+                  className={ITEM_CLS}
+                >
+                  <span>Pause Selected</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onStopAll)} className={ITEM_CLS}>
+                  <span>Stop All</span>
+                </button>
+                {SEP}
+                <button
+                  type="button"
+                  disabled={!actions.hasSelectedTask}
+                  onClick={() => run(actions.onRedownloadSelected)}
+                  className={ITEM_CLS}
+                >
+                  <span>Redownload / Refresh Link</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onClearCompleted)} className={ITEM_CLS}>
+                  <span>Clear Completed</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onClearFailed)} className={ITEM_CLS}>
+                  <span>Clear Failed</span>
+                </button>
+                {SEP}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onMouseEnter={() => setSubMenu("speed")}
+                    onClick={() => setSubMenu((s) => (s === "speed" ? null : "speed"))}
+                    className={ITEM_CLS}
+                  >
+                    <span>Speed Limiter</span>
+                    <Icon name="chevron_right" className="text-sm text-on-surface-subtle" />
+                  </button>
+                  {subMenu === "speed" && (
+                    <div className="absolute left-full top-0 ml-1 w-44 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5">
+                      {[
+                        [0, "Off (Unlimited)"],
+                        [5120, "5 MB/s"],
+                        [10240, "10 MB/s"],
+                      ].map(([val, label]) => (
+                        <button
+                          key={String(val)}
+                          type="button"
+                          onClick={() => run(() => actions.onSetSpeedLimit(Number(val)))}
+                          className={ITEM_CLS}
+                        >
+                          <span>{label}</span>
+                          {actions.speedLimitKbps === Number(val) && (
+                            <Icon name="check" className="text-sm text-accent" />
+                          )}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => run(() => actions.onOpenSettings("settings-bandwidth"))}
+                        className={ITEM_CLS}
+                      >
+                        <span>Custom…</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => run(() => actions.onOpenSettings())}
+                  className={ITEM_CLS}
+                >
+                  <span>Engine Options</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+,</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* View */}
+          <div className="relative">
+            {menuBtn("view", "View")}
+            {openMenu === "view" && (
+              <div className="absolute left-0 top-full mt-1 w-64 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 z-50">
+                <button type="button" onClick={() => run(actions.onToggleSidebar)} className={ITEM_CLS}>
+                  <span>{actions.sidebarVisible ? "Hide Sidebar" : "Show Sidebar"}</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+B</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onToggleInspector)} className={ITEM_CLS}>
+                  <span>{actions.inspectorOpen ? "Collapse Inspector" : "Expand Inspector"}</span>
+                  <span className="font-mono text-[11px] text-on-surface-subtle">Ctrl+I</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onToggleDiskWidget)} className={ITEM_CLS}>
+                  <span>Show Disk Space Widget</span>
+                  {actions.showDiskWidget && <Icon name="check" className="text-sm text-accent" />}
+                </button>
+                {SEP}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onMouseEnter={() => setSubMenu("columns")}
+                    onClick={() => setSubMenu((s) => (s === "columns" ? null : "columns"))}
+                    className={ITEM_CLS}
+                  >
+                    <span>Columns</span>
+                    <Icon name="chevron_right" className="text-sm text-on-surface-subtle" />
+                  </button>
+                  {subMenu === "columns" && (
+                    <div className="absolute left-full top-0 ml-1 w-48 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5">
+                      {COLUMN_LABELS.map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => actions.onToggleColumn(key)}
+                          className={ITEM_CLS}
+                        >
+                          <span>{label}</span>
+                          {actions.visibleColumns[key] && (
+                            <Icon name="check" className="text-sm text-accent" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {SEP}
+                <div className="px-3 py-1 text-[11px] font-label text-on-surface-subtle uppercase">
+                  Sort By
+                </div>
+                {(
+                  [
+                    ["date", "Date Added"],
+                    ["name", "Name"],
+                    ["size", "Size"],
+                    ["status", "Status"],
+                  ] as Array<[SortKey, string]>
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => run(() => actions.onSetSortBy(k))}
+                    className={ITEM_CLS}
+                  >
+                    <span>{label}</span>
+                    {actions.sortBy === k && <Icon name="check" className="text-sm text-accent" />}
+                  </button>
+                ))}
+                {SEP}
+                <button
+                  type="button"
+                  onClick={() =>
+                    run(() =>
+                      actions.onSetRowDensity(
+                        actions.rowDensity === "compact" ? "comfortable" : "compact"
+                      )
+                    )
+                  }
+                  className={ITEM_CLS}
+                >
+                  <span>Row Density</span>
+                  <span className="font-mono text-[11px] text-accent capitalize">
+                    {actions.rowDensity}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Help */}
+          <div className="relative">
+            {menuBtn("help", "Help")}
+            {openMenu === "help" && (
+              <div className="absolute left-0 top-full mt-1 w-64 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 z-50">
+                <button
+                  type="button"
+                  onClick={() => run(() => actions.onOpenSettings("settings-extension"))}
+                  className={ITEM_CLS}
+                >
+                  <span>Extension Setup Guide</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onCheckHealth)} className={ITEM_CLS}>
+                  <span>Check Engine Health</span>
+                </button>
+                <button type="button" onClick={() => run(onToggleNotifications)} className={ITEM_CLS}>
+                  <span>View Local Server Port &amp; Logs</span>
+                </button>
+                {SEP}
+                <button type="button" onClick={() => run(actions.onOpenShortcuts)} className={ITEM_CLS}>
+                  <span>Keyboard Shortcuts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => run(actions.onOpenDiagnosticsFolder)}
+                  className={ITEM_CLS}
+                >
+                  <span>Open Diagnostics Folder</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onCheckUpdates)} className={ITEM_CLS}>
+                  <span>Check for Updates</span>
+                </button>
+                <button type="button" onClick={() => run(actions.onOpenAbout)} className={ITEM_CLS}>
+                  <span>About Bolt DM</span>
+                </button>
+              </div>
+            )}
+          </div>
         </nav>
 
         <div className="flex items-center gap-2.5">

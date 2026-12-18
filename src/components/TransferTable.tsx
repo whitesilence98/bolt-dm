@@ -9,6 +9,8 @@ function calcPct(downloaded: number, total: number | null): number {
   return Math.min(100, Math.max(0, Math.round((downloaded / total) * 100)));
 }
 
+import type { ColumnKey, RowDensity } from "./TopBar";
+
 interface Props {
   tasks: DownloadTask[];
   selectedId: string | null;
@@ -23,6 +25,8 @@ interface Props {
   onCopy?: (task: DownloadTask) => void;
   onInspect?: (task: DownloadTask) => void;
   totalSpeed: number;
+  visibleColumns?: Record<ColumnKey, boolean>;
+  rowDensity?: RowDensity;
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -58,7 +62,9 @@ export const TransferTable: React.FC<Props> = ({
   onCopy,
   onInspect,
   totalSpeed,
+  rowDensity = "comfortable",
 }) => {
+  const rowPad = rowDensity === "compact" ? "py-1.5" : "py-3";
   const [menu, setMenu] = useState<{ x: number; y: number; task: DownloadTask } | null>(
     null
   );
@@ -159,7 +165,7 @@ export const TransferTable: React.FC<Props> = ({
                     }`}
                   >
                     <td
-                      className="py-3 pl-3 rounded-l-xl"
+                      className={`${rowPad} pl-3 rounded-l-xl`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <input

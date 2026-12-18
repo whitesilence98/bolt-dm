@@ -6,7 +6,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -75,6 +75,60 @@ async fn handle_connection(
     // Health check
     if method == "GET" && path == "/health" {
         return write_response(&mut stream, 200, r#"{"ok":true,"app":"bolt-dm"}"#).await;
+    }
+
+    // Extension config sync endpoint
+    if method == "GET" && path == "/config" {
+        let s = manager.settings.lock().await.clone();
+        let payload = serde_json::json!({
+            "ok": true,
+            "intercept_extensions": s.intercept_extensions,
+            "min_capture_size_kb": s.min_capture_size_kb,
+            "ignored_domains": s.ignored_domains,
+            "domain_overrides": s.domain_overrides,
+            "sw_in_page_bridge": s.sw_in_page_bridge,
+        });
+        return write_response(&mut stream, 200, &payload.to_string()).await;
+    }
+
+    // Focus main window (or open Settings)
+    if method == "POST" && (path == "/focus" || path == "/open-settings") {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+        if path == "/open-settings" {
+            let _ = app.emit("open-settings-requested", ());
+        }
+        return write_response(&mut stream, 200, r#"{"ok":true}"#).await;
+    }
+
+    // Sync paused/ignored domain from extension
+    if method == "POST" && path == "/ignore-domain" {
+        let body = raw
+            .split_once("\r\n\r\n")
+            .or_else(|| raw.split_once("\n\n"))
+            .map(|(_, b)| b.trim())
+            .unwrap_or("");
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+            if let Some(domain) = v.get("domain").and_then(|d| d.as_str()) {
+                let paused = v.get("paused").and_then(|p| p.as_bool()).unwrap_or(true);
+                let clean = domain.trim().to_lowercase();
+                if !clean.is_empty() {
+                    let mut s = manager.settings.lock().await;
+                    if paused {
+                        if !s.ignored_domains.iter().any(|d| d == &clean) {
+                            s.ignored_domains.push(clean);
+                        }
+                    } else {
+                        s.ignored_domains.retain(|d| d != &clean);
+                    }
+                    let _ = crate::storage::save_settings(&s);
+                }
+            }
+        }
+        return write_response(&mut stream, 200, r#"{"ok":true}"#).await;
     }
 
     // Receive download from Chrome extension
@@ -150,6 +204,16 @@ async fn handle_connection(
             custom_save_dir: false,
             use_ytdlp: req.use_ytdlp,
             quality: req.quality,
+            engine: if req.use_ytdlp { "ytdlp".to_string() } else { "auto".to_string() },
+            duplicate_rule: "rename".to_string(),
+            start_mode: "now".to_string(),
+            schedule_time: None,
+            container: None,
+            clip_start: None,
+            clip_end: None,
+            embed_subtitles: false,
+            strip_ts_headers: false,
+            speed_cap_kbps: 0,
         };
 
         {

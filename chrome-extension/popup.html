@@ -3,86 +3,81 @@
   <head>
     <meta charset="UTF-8" />
     <title>Bolt DM</title>
-    <style>
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      body {
-        width: 260px;
-        background: #0f1117;
-        color: #e6e9f2;
-        font-family: "Segoe UI", system-ui, sans-serif;
-        padding: 14px;
-      }
-      .header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding-bottom: 10px;
-        border-bottom: 1px solid #282e3f;
-        margin-bottom: 12px;
-      }
-      .title { font-weight: 700; font-size: 14px; color: #93c5fd; }
-      .pill {
-        font-size: 11px;
-        padding: 2px 8px;
-        border-radius: 99px;
-        font-weight: 500;
-      }
-      .pill.online { background: rgba(34,197,94,0.16); color: #86efac; }
-      .pill.offline { background: rgba(239,68,68,0.16); color: #fca5a5; }
-      .row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: 12.5px;
-        margin-bottom: 10px;
-      }
-      .row input[type="checkbox"] {
-        width: 15px;
-        height: 15px;
-        accent-color: #3b82f6;
-        cursor: pointer;
-      }
-      .row input[type="number"] {
-        width: 64px;
-        background: #161922;
-        border: 1px solid #282e3f;
-        color: #e6e9f2;
-        padding: 3px 6px;
-        border-radius: 6px;
-        font-size: 12px;
-      }
-      .hint {
-        font-size: 11px;
-        color: #8b93a7;
-        line-height: 1.4;
-        margin-top: 6px;
-      }
-    </style>
+    <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <div class="header">
-      <span class="title">⚡ Bolt DM</span>
-      <span id="status" class="pill offline">Checking...</span>
+    <div class="shell">
+      <!-- 1. Header Bar -->
+      <header class="header">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+              <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" fill="#0b1018" />
+            </svg>
+          </span>
+          <span class="brand-title">Bolt DM</span>
+        </div>
+        <button id="statusBtn" type="button" class="status-pill checking" title="Click to retry connection">
+          <span class="dot"></span>
+          <span id="statusText">Checking…</span>
+        </button>
+      </header>
+
+      <!-- 2. Detected on This Tab -->
+      <section class="section">
+        <div class="section-head">
+          <span id="mediaTitle" class="section-label">DETECTED ON THIS TAB (0)</span>
+        </div>
+        <div id="mediaList" class="media-list">
+          <div class="empty-state">
+            No media detected on this tab yet — play a video to capture
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Extension Controls -->
+      <section class="section controls-card">
+        <div class="ctrl-row">
+          <span class="ctrl-label">Intercept Downloads</span>
+          <button id="toggleEnabled" type="button" role="switch" aria-checked="true" class="switch on">
+            <span class="thumb"></span>
+          </button>
+        </div>
+
+        <div class="ctrl-row">
+          <span class="ctrl-label">Floating Video Bar</span>
+          <button id="toggleFloating" type="button" role="switch" aria-checked="true" class="switch on">
+            <span class="thumb"></span>
+          </button>
+        </div>
+
+        <div class="ctrl-row">
+          <div class="ctrl-stack">
+            <span class="ctrl-label">Pause on this site</span>
+            <span id="siteHost" class="ctrl-sub">—</span>
+          </div>
+          <button id="toggleSitePause" type="button" role="switch" aria-checked="false" class="switch">
+            <span class="thumb"></span>
+          </button>
+        </div>
+
+        <div class="ctrl-row">
+          <span class="ctrl-label">Min Size to Detect</span>
+          <div class="stepper">
+            <button id="sizeDec" type="button" class="step-btn" aria-label="Decrease minimum size">−</button>
+            <input id="minSizeMb" type="text" inputmode="numeric" value="0" aria-label="Minimum size in MB" />
+            <span class="step-unit">MB</span>
+            <button id="sizeInc" type="button" class="step-btn" aria-label="Increase minimum size">+</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Footer Actions -->
+      <footer class="footer">
+        <button id="openAppBtn" type="button" class="footer-btn">Open Bolt DM</button>
+        <button id="openSettingsBtn" type="button" class="footer-btn">Settings</button>
+      </footer>
     </div>
-
-    <label class="row">
-      <span>Intercept Chrome Downloads</span>
-      <input id="enabled" type="checkbox" />
-    </label>
-
-    <label class="row">
-      <span>Floating Video Button</span>
-      <input id="showFloatingBtn" type="checkbox" />
-    </label>
-
-    <label class="row">
-      <span>Min Size (MB, 0 = all)</span>
-      <input id="minSizeMb" type="number" min="0" step="1" />
-    </label>
-
-    <p class="hint">
-      Use the floating button on video players to pick quality and download directly with Bolt DM.
-    </p>
 
     <script src="popup.js"></script>
   </body>

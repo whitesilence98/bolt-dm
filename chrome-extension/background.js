@@ -542,6 +542,19 @@ chrome.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url;
   if (!url || !/^https?:\/\//i.test(url)) return;
 
+  // Respect per-site pause list
+  try {
+    const { pausedDomains = [] } = await chrome.storage.local.get({ pausedDomains: [] });
+    const refHost = item.referrer ? new URL(item.referrer).hostname.toLowerCase() : "";
+    const urlHost = new URL(url).hostname.toLowerCase();
+    if (
+      Array.isArray(pausedDomains) &&
+      (pausedDomains.includes(urlHost) || (refHost && pausedDomains.includes(refHost)))
+    ) {
+      return;
+    }
+  } catch {}
+
   // Respect minimum file size if known
   if (cfg.minSizeMb > 0 && item.fileSize > 0) {
     if (item.fileSize < cfg.minSizeMb * 1024 * 1024) return;
