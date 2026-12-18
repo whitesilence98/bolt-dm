@@ -66,6 +66,8 @@ pub async fn add_download(
         created_at: Utc::now().to_rfc3339(),
         category,
         custom_save_dir,
+        use_ytdlp: false,
+        quality: None,
     };
 
     {

@@ -2,7 +2,7 @@ use crate::models::{AppSettings, DownloadTask};
 use std::fs;
 use std::path::PathBuf;
 
-fn app_data_dir() -> PathBuf {
+pub fn app_data_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("bolt-dm");
     let _ = fs::create_dir_all(&dir);

@@ -22,7 +22,6 @@ const APP_NAME = "Bolt DM";
 const BRIDGE_HEALTH = "http://127.0.0.1:17890/health";
 
 const IS_ACTIVE = ["downloading", "probing", "merging"];
-const IS_QUEUED = ["queued", "paused"];
 const IS_FAILED = ["error", "cancelled"];
 
 /** Whether `now` falls inside the [start, end) HH:MM window, wrapping past midnight if end < start. */
@@ -405,7 +404,6 @@ export const App: React.FC = () => {
     return {
       all: tasks.length,
       active: tasks.filter((t) => IS_ACTIVE.includes(t.status)).length,
-      queued: tasks.filter((t) => IS_QUEUED.includes(t.status)).length,
       completed: tasks.filter((t) => t.status === "completed").length,
       failed: tasks.filter((t) => IS_FAILED.includes(t.status)).length,
       categories,
@@ -415,7 +413,6 @@ export const App: React.FC = () => {
   const filtered = useMemo(() => {
     return tasks.filter((t) => {
       if (view === "active") return IS_ACTIVE.includes(t.status);
-      if (view === "queued") return IS_QUEUED.includes(t.status);
       if (view === "completed") return t.status === "completed";
       if (view === "failed") return IS_FAILED.includes(t.status);
       if (view.startsWith("cat:")) return t.category === view.slice(4);
@@ -678,7 +675,7 @@ export const App: React.FC = () => {
             )
           ) : (
             <>
-              <section aria-label="Download queue" className="flex-1 overflow-y-auto min-h-0">
+              <section aria-label="Download list" className="flex-1 overflow-y-auto min-h-0">
                 <TransferTable
                   tasks={filtered}
                   selectedId={selectedTask?.id ?? null}

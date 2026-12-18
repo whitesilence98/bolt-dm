@@ -20,6 +20,11 @@ struct BridgeDownloadRequest {
     cookies: Option<String>,
     referer: Option<String>,
     user_agent: Option<String>,
+    #[serde(default)]
+    headers: HashMap<String, String>,
+    #[serde(default)]
+    use_ytdlp: bool,
+    quality: Option<String>,
 }
 
 pub fn start_bridge(app: AppHandle, manager: Arc<DownloadManager>) {
@@ -94,15 +99,24 @@ async fn handle_connection(
         }
 
         let settings = manager.settings.lock().await.clone();
-        let mut headers = HashMap::new();
-        if let Some(c) = req.cookies.filter(|s| !s.trim().is_empty()) {
-            headers.insert("Cookie".to_string(), c);
+        let mut headers = req.headers;
+        let has_key = |map: &HashMap<String, String>, needle: &str| {
+            map.keys().any(|k| k.eq_ignore_ascii_case(needle))
+        };
+        if !has_key(&headers, "cookie") {
+            if let Some(c) = req.cookies.filter(|s| !s.trim().is_empty()) {
+                headers.insert("Cookie".to_string(), c);
+            }
         }
-        if let Some(r) = req.referer.filter(|s| !s.trim().is_empty()) {
-            headers.insert("Referer".to_string(), r);
+        if !has_key(&headers, "referer") {
+            if let Some(r) = req.referer.filter(|s| !s.trim().is_empty()) {
+                headers.insert("Referer".to_string(), r);
+            }
         }
-        if let Some(ua) = req.user_agent.filter(|s| !s.trim().is_empty()) {
-            headers.insert("User-Agent".to_string(), ua);
+        if !has_key(&headers, "user-agent") {
+            if let Some(ua) = req.user_agent.filter(|s| !s.trim().is_empty()) {
+                headers.insert("User-Agent".to_string(), ua);
+            }
         }
 
         let filename = req
@@ -134,6 +148,8 @@ async fn handle_connection(
             created_at: Utc::now().to_rfc3339(),
             category,
             custom_save_dir: false,
+            use_ytdlp: req.use_ytdlp,
+            quality: req.quality,
         };
 
         {

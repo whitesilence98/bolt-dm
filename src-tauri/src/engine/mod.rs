@@ -1,6 +1,9 @@
 pub mod category;
 pub mod downloader;
 pub mod probe;
+pub mod stream;
+pub mod tools;
+pub mod ytdlp;
 
 use crate::models::{AppSettings, DownloadStatus, DownloadTask};
 use crate::storage;
@@ -40,10 +43,10 @@ impl DownloadManager {
         }
 
         let client = Client::builder()
-            .user_agent(&settings.user_agent)
             .http1_only()
             .tcp_nodelay(true)
             .pool_max_idle_per_host(64)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("Failed to build HTTP client");
 

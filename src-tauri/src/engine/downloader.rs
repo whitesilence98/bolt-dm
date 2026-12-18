@@ -1,9 +1,12 @@
 use crate::engine::category::classify_filename;
-use crate::engine::probe::{build_headers, probe_url};
+use crate::engine::probe::{build_clean_headers, probe_url, send_with_redirects};
+use crate::engine::stream::{download_stream, is_stream_url};
+use crate::engine::ytdlp::{download_with_ytdlp, is_ytdlp_url};
 use crate::engine::DownloadManager;
 use crate::models::{DownloadStatus, DownloadTask, ProgressPayload, SegmentState};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderValue, RANGE};
+use reqwest::Method;
 use std::collections::{HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::os::windows::fs::FileExt;
@@ -219,7 +222,17 @@ async fn run_download(
         t.clone()
     };
 
-    // 2. Probe if needed
+    // 2. Route YouTube/social URLs (or explicit yt-dlp jobs) to yt-dlp
+    if task.use_ytdlp || is_ytdlp_url(&task.url) {
+        return download_with_ytdlp(app, manager, task, token).await;
+    }
+
+    // 3. Route HLS (.m3u8) / DASH (.mpd) streams to the stream downloader
+    if is_stream_url(&task.url) {
+        return download_stream(app, manager, task, token).await;
+    }
+
+    // 3. Probe if needed
     if task.segments.is_empty() && task.total_size.is_none() {
         let probe = probe_url(&manager.client, &task.url, &task.headers).await?;
         task.total_size = probe.total_size;
@@ -614,7 +627,7 @@ async fn download_segment(
     let start_offset = seg.current_offset();
     let end_offset = seg.end.load(Ordering::Acquire);
 
-    let mut headers = build_headers(custom_headers);
+    let mut headers = build_clean_headers(custom_headers);
     if supports_range {
         let range_val = format!("bytes={start_offset}-{end_offset}");
         headers.insert(
@@ -623,10 +636,7 @@ async fn download_segment(
         );
     }
 
-    let resp = client
-        .get(url)
-        .headers(headers)
-        .send()
+    let resp = send_with_redirects(client, Method::GET, url, headers)
         .await
         .map_err(|e| format!("Segment {} request failed: {e}", seg.id))?;
 
@@ -735,12 +745,8 @@ async fn download_single_stream(
     task: DownloadTask,
     token: CancellationToken,
 ) -> Result<(), String> {
-    let headers = build_headers(&task.headers);
-    let resp = manager
-        .client
-        .get(&task.url)
-        .headers(headers)
-        .send()
+    let headers = build_clean_headers(&task.headers);
+    let resp = send_with_redirects(&manager.client, Method::GET, &task.url, headers)
         .await
         .map_err(|e| format!("Download request failed: {e}"))?;
 

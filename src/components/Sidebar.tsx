@@ -7,7 +7,6 @@ export type CategoryKey = "video" | "archives" | "software" | "documents" | "aud
 export type View =
   | "all"
   | "active"
-  | "queued"
   | "completed"
   | "failed"
   | "settings"
@@ -16,7 +15,6 @@ export type View =
 export interface Counts {
   all: number;
   active: number;
-  queued: number;
   completed: number;
   failed: number;
   categories: Record<CategoryKey, number>;
@@ -88,7 +86,7 @@ export const Sidebar: React.FC<Props> = ({
 
   return (
     <aside
-      aria-label="Download filters and queues"
+      aria-label="Download filters"
       className="bg-surface border-r border-border flex flex-col justify-between min-h-0"
     >
       <div className="p-3 flex flex-col gap-5 overflow-y-auto">
@@ -100,7 +98,6 @@ export const Sidebar: React.FC<Props> = ({
           <ul className="flex flex-col gap-0.5">
             {filter("all", "All Downloads", "inbox", "text-primary", counts.all, "text-on-surface")}
             {filter("active", "Active", "downloading", "text-primary", counts.active, "text-on-surface-muted", true)}
-            {filter("queued", "Queued", "schedule", "text-warning", counts.queued, "text-on-surface-muted")}
             {filter("completed", "Completed", "check_circle", "text-success", counts.completed, "text-on-surface-muted")}
             {filter(
               "failed",
@@ -152,37 +149,6 @@ export const Sidebar: React.FC<Props> = ({
                 </li>
               );
             })}
-          </ul>
-        </section>
-
-        {/* Queues (TODO: unwired) */}
-        <section className="border-t border-border pt-4">
-          <h2 className="px-2 mb-2 font-label text-label-sm text-on-surface-subtle uppercase">
-            Queues
-          </h2>
-          <ul className="flex flex-col gap-0.5">
-            <li>
-              <button type="button" onClick={() => onView("queued")} className={Q_BTN}>
-                <span className="flex items-center gap-2">
-                  <Icon name="queue" className="text-sm text-primary" />
-                  <span className="font-label text-label-md">Main Queue</span>
-                </span>
-                <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-                  {counts.queued}
-                </span>
-              </button>
-            </li>
-            <li>
-              <button type="button" onClick={() => onView("settings")} className={Q_BTN}>
-                <span className="flex items-center gap-2">
-                  <Icon name="nights_stay" className="text-sm" />
-                  <span className="font-label text-label-md">Nightly Schedule</span>
-                </span>
-                <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-                  {nightlyScheduleEnabled ? nightlyStart : "Off"}
-                </span>
-              </button>
-            </li>
           </ul>
         </section>
       </div>

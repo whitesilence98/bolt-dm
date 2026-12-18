@@ -1,7 +1,12 @@
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
-use reqwest::Client;
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH,
+    CONTENT_RANGE, LOCATION, RANGE,
+};
+use reqwest::{Client, Method, Response};
 use std::collections::HashMap;
 use url::Url;
+
+const MAX_REDIRECTS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct ProbeResult {
@@ -10,11 +15,28 @@ pub struct ProbeResult {
     pub suggested_filename: String,
 }
 
-pub fn build_headers(custom: &HashMap<String, String>) -> HeaderMap {
+const STRIPPED_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "accept-encoding",
+    "range",
+];
+
+pub fn build_clean_headers(custom: &HashMap<String, String>) -> HeaderMap {
     let mut map = HeaderMap::new();
     for (k, v) in custom {
+        let key = k.trim();
+        if key.is_empty() || key.starts_with(':') {
+            continue;
+        }
+        let lower = key.to_ascii_lowercase();
+        if STRIPPED_HEADERS.contains(&lower.as_str()) {
+            continue;
+        }
         if let (Ok(name), Ok(val)) = (
-            HeaderName::from_bytes(k.as_bytes()),
+            HeaderName::from_bytes(key.as_bytes()),
             HeaderValue::from_str(v),
         ) {
             map.insert(name, val);
@@ -23,15 +45,56 @@ pub fn build_headers(custom: &HashMap<String, String>) -> HeaderMap {
     map
 }
 
+pub fn build_headers(custom: &HashMap<String, String>) -> HeaderMap {
+    build_clean_headers(custom)
+}
+
+pub async fn send_with_redirects(
+    client: &Client,
+    method: Method,
+    url: &str,
+    headers: HeaderMap,
+) -> Result<Response, String> {
+    let mut current_url = Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
+    let mut current_method = method;
+
+    for _ in 0..=MAX_REDIRECTS {
+        let resp = client
+            .request(current_method.clone(), current_url.clone())
+            .headers(headers.clone())
+            .send()
+            .await
+            .map_err(|e| format!("Network request failed: {e}"))?;
+
+        let status = resp.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) else {
+                return Ok(resp);
+            };
+            current_url = current_url
+                .join(loc.trim())
+                .map_err(|e| format!("Invalid redirect location '{loc}': {e}"))?;
+            if status == 303 && current_method != Method::HEAD {
+                current_method = Method::GET;
+            }
+            continue;
+        }
+
+        return Ok(resp);
+    }
+
+    Err(format!("Too many redirects (>{MAX_REDIRECTS})"))
+}
+
 pub async fn probe_url(
     client: &Client,
     url: &str,
     custom_headers: &HashMap<String, String>,
 ) -> Result<ProbeResult, String> {
-    let headers = build_headers(custom_headers);
+    let headers = build_clean_headers(custom_headers);
 
     // 1. Try HEAD first
-    if let Ok(resp) = client.head(url).headers(headers.clone()).send().await {
+    if let Ok(resp) = send_with_redirects(client, Method::HEAD, url, headers.clone()).await {
         if resp.status().is_success() {
             let total_size = resp
                 .headers()
@@ -63,10 +126,7 @@ pub async fn probe_url(
     let mut range_headers = headers;
     range_headers.insert(RANGE, HeaderValue::from_static("bytes=0-0"));
 
-    let resp = client
-        .get(url)
-        .headers(range_headers)
-        .send()
+    let resp = send_with_redirects(client, Method::GET, url, range_headers)
         .await
         .map_err(|e| format!("Network error probing URL: {e}"))?;
 
