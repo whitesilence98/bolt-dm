@@ -15,15 +15,60 @@
   let selectedQuality = "best";
   let popoverOpen = false;
   let hoverBar = false;
+  let probedDirectSize = 0;
+  let probedKind = "mp4";
+  let probedVariants = [];
 
   const QUALITIES = [
-    { id: "best", label: "Best", sub: "AUTO · MP4" },
-    { id: "1080", label: "1080p", sub: "HD · MP4" },
-    { id: "720", label: "720p", sub: "HD · MP4" },
-    { id: "480", label: "480p", sub: "SD · MP4" },
-    { id: "360", label: "360p", sub: "SD · MP4" },
-    { id: "audio", label: "Audio", sub: "MP3" },
+    { id: "best", label: "Best", sub: "AUTO", kbps: 4800 },
+    { id: "1080", label: "1080p", sub: "MP4", kbps: 4500 },
+    { id: "720", label: "720p", sub: "MP4", kbps: 2500 },
+    { id: "480", label: "480p", sub: "MP4", kbps: 1200 },
+    { id: "360", label: "360p", sub: "MP4", kbps: 700 },
+    { id: "audio", label: "Audio", sub: "MP3", kbps: 128 },
   ];
+
+  function formatSizeMB(bytes, approx = false) {
+    if (!bytes || bytes <= 0) return "";
+    const prefix = approx ? "~" : "";
+    const gb = bytes / (1024 * 1024 * 1024);
+    if (gb >= 1) return `${prefix}${gb.toFixed(2)} GB`;
+    const mb = bytes / (1024 * 1024);
+    if (mb >= 1) return `${prefix}${mb.toFixed(1)} MB`;
+    const kb = bytes / 1024;
+    return `${prefix}${Math.round(kb)} KB`;
+  }
+
+  function getSizeLabelForQuality(q) {
+    const duration = activeVideo && Number.isFinite(activeVideo.duration) && activeVideo.duration > 0 ? activeVideo.duration : 0;
+
+    // 1. Exact direct file size for "best"
+    if (q.id === "best" && probedDirectSize > 0) {
+      return formatSizeMB(probedDirectSize, false);
+    }
+
+    // 2. Matched HLS manifest variant
+    if (probedVariants.length > 0) {
+      if (q.id === "best") {
+        const topVar = probedVariants.reduce((a, b) => ((b.bandwidth || 0) > (a.bandwidth || 0) ? b : a), probedVariants[0]);
+        if (topVar?.size > 0) return formatSizeMB(topVar.size, true);
+      } else {
+        const targetH = parseInt(q.id, 10);
+        if (!Number.isNaN(targetH)) {
+          const match = probedVariants.find((v) => v.height === targetH);
+          if (match?.size > 0) return formatSizeMB(match.size, true);
+        }
+      }
+    }
+
+    // 3. Fallback bitrate estimate when video duration is known
+    if (duration > 0 && q.kbps) {
+      const estBytes = Math.round(((q.kbps * 1000) / 8) * duration);
+      return formatSizeMB(estBytes, true);
+    }
+
+    return "";
+  }
 
   chrome.runtime
     .sendMessage({ type: "getTabMedia" })
@@ -189,10 +234,19 @@
       border-left-color: #7c5cff;
       color: #ffffff;
     }
-    .opt-sub {
+    .opt-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-family: "JetBrains Mono", ui-monospace, monospace;
       font-size: 10px;
+    }
+    .opt-sub {
       color: #64748b;
+    }
+    .opt-size {
+      color: #cbd5e1;
+      font-weight: 500;
     }
     .opt-sep {
       height: 1px;
@@ -233,11 +287,14 @@
 
   function renderPopover() {
     popover.innerHTML = "";
+    const subTag = probedKind === "hls" ? "HLS" : probedKind === "dash" ? "DASH" : null;
     for (const q of QUALITIES) {
       const opt = document.createElement("button");
       opt.type = "button";
       opt.className = `opt${q.id === selectedQuality ? " selected" : ""}`;
-      opt.innerHTML = `<span>${q.label}</span><span class="opt-sub">${q.sub}</span>`;
+      const sizeStr = getSizeLabelForQuality(q);
+      const subLabel = q.id === "audio" ? "MP3" : subTag || q.sub;
+      opt.innerHTML = `<span>${q.label}</span><span class="opt-meta"><span class="opt-sub">${subLabel}</span>${sizeStr ? `<span class="opt-size">${sizeStr}</span>` : ""}</span>`;
       opt.addEventListener("click", (e) => {
         e.stopPropagation();
         selectedQuality = q.id;
@@ -286,6 +343,20 @@
       popover.classList.toggle("flip-up", flip);
       popover.classList.add("open");
       wrap.classList.add("active");
+
+      const src = activeVideo?.currentSrc || activeVideo?.src || "";
+      const duration = activeVideo && Number.isFinite(activeVideo.duration) ? activeVideo.duration : 0;
+      chrome.runtime
+        .sendMessage({ type: "probeOverlayMedia", src, duration })
+        .then((res) => {
+          if (res?.ok) {
+            probedDirectSize = res.directSize || 0;
+            probedKind = res.kind || "mp4";
+            probedVariants = Array.isArray(res.variants) ? res.variants : [];
+            if (popoverOpen) renderPopover();
+          }
+        })
+        .catch(() => {});
     } else {
       closePopover();
     }

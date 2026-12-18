@@ -422,6 +422,56 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
       return;
     }
+    if (msg?.type === "probeOverlayMedia") {
+      const tabId = sender?.tab?.id;
+      const duration = typeof msg.duration === "number" && Number.isFinite(msg.duration) && msg.duration > 0 ? msg.duration : 0;
+      const items = typeof tabId === "number" ? await getTabMedia(tabId) : [];
+      const top = items[0] || null;
+
+      let directSize = top?.size || 0;
+      let kind = top?.kind || "mp4";
+      const variants = [];
+
+      // 1. Parse HLS master playlist variants if top item is .m3u8
+      if (top && top.kind === "hls" && top.url) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 2500);
+          const resp = await fetch(top.url, { signal: ctrl.signal, credentials: "omit" });
+          clearTimeout(timer);
+          if (resp.ok) {
+            const text = await resp.text();
+            const lines = text.split(/\r?\n/);
+            for (const line of lines) {
+              if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+              const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+              const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+              const bandwidth = bwMatch ? parseInt(bwMatch[1], 10) : 0;
+              const height = resMatch ? parseInt(resMatch[1], 10) : 0;
+              if (height > 0 || bandwidth > 0) {
+                const estBytes = duration > 0 && bandwidth > 0 ? Math.round((bandwidth / 8) * duration) : 0;
+                variants.push({ height, bandwidth, size: estBytes });
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // 2. HEAD probe direct HTTP(S) video src if we don't have a size yet
+      if (directSize <= 0 && variants.length === 0 && msg.src && /^https?:\/\//i.test(msg.src)) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 2500);
+          const resp = await fetch(msg.src, { method: "HEAD", signal: ctrl.signal, credentials: "omit" });
+          clearTimeout(timer);
+          const cl = parseInt(resp.headers.get("content-length") || "0", 10);
+          if (!Number.isNaN(cl) && cl > 0) directSize = cl;
+        } catch {}
+      }
+
+      sendResponse({ ok: true, directSize, kind, variants });
+      return;
+    }
     if (msg?.type === "downloadFromOverlay") {
       const alive = await isBoltRunning();
       if (!alive) {

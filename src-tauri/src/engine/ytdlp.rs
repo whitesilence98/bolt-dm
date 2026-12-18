@@ -68,15 +68,36 @@ fn parse_size_bytes(raw: &str) -> Option<u64> {
     Some((num * mult) as u64)
 }
 
-/// Parses lines like: `[download]  42.3% of  123.45MiB at  5.67MiB/s ETA 00:12`
+/// Parses structured `BOLT_PROG|downloaded|total|total_est|speed` or fallback `[download]` lines.
 fn parse_progress_line(line: &str) -> Option<(Option<u64>, Option<u64>, u64)> {
-    let rest = line.trim().strip_prefix("[download]")?.trim();
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("BOLT_PROG|") {
+        let parts: Vec<&str> = rest.split('|').collect();
+        if parts.len() >= 4 {
+            let parse_num = |s: &str| -> Option<u64> {
+                let v = s.trim();
+                if v.is_empty() || v == "NA" || v == "None" {
+                    return None;
+                }
+                v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64)
+            };
+            let dl = parse_num(parts[0]);
+            let total = parse_num(parts[1]).or_else(|| parse_num(parts[2]));
+            let speed = parse_num(parts[3]).unwrap_or(0);
+            if dl.is_some() || total.is_some() || speed > 0 {
+                return Some((dl, total, speed));
+            }
+        }
+        return None;
+    }
+
+    let rest = trimmed.strip_prefix("[download]")?.trim();
     let pct_idx = rest.find('%')?;
     let pct: f64 = rest[..pct_idx].trim().parse().ok()?;
 
     let mut total: Option<u64> = None;
     if let Some(of_idx) = rest.find(" of ") {
-        let after_of = rest[of_idx + 4..].trim_start();
+        let after_of = rest[of_idx + 4..].trim_start().trim_start_matches('~').trim_start();
         let token = after_of.split_whitespace().next().unwrap_or("");
         total = parse_size_bytes(token);
     }
@@ -140,7 +161,15 @@ pub async fn download_with_ytdlp(
         .to_string();
 
     let mut cmd = Command::new(&ytdlp_bin);
-    cmd.args(["--newline", "--progress", "--no-playlist", "--force-overwrites"]);
+    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.args([
+        "--newline",
+        "--progress",
+        "--progress-template",
+        "download:BOLT_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s",
+        "--no-playlist",
+        "--force-overwrites",
+    ]);
 
     if let Some(ref ff_path) = ffmpeg_bin {
         if let Some(ff_dir) = ff_path.parent().filter(|p| !p.as_os_str().is_empty()) {
