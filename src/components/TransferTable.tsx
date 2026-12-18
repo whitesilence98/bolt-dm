@@ -1,348 +1,394 @@
-import React from "react";
-import { Icon } from "./Icon";
-import type { DownloadStatus, DownloadTask } from "../types/download";
-import { formatClock, formatRate, formatSize } from "../utils/format";
+import React, { useEffect, useState } from "react";
+import type { DownloadTask } from "../types/download";
+import { formatEta, formatRate, formatSize } from "../utils/format";
 import { iconForFile } from "../utils/files";
+import { Icon } from "./Icon";
+
+function calcPct(downloaded: number, total: number | null): number {
+  if (!total || total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((downloaded / total) * 100)));
+}
 
 interface Props {
   tasks: DownloadTask[];
   selectedId: string | null;
+  checkedIds: Set<string>;
   onSelect: (id: string) => void;
+  onToggleCheck: (id: string) => void;
+  onToggleAll: () => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onRemove: (id: string) => void;
   onReveal: (task: DownloadTask) => void;
-  onCopy: (task: DownloadTask) => void;
-  onAdd: () => void;
+  onCopy?: (task: DownloadTask) => void;
+  onInspect?: (task: DownloadTask) => void;
+  totalSpeed: number;
 }
 
-type Tone = "primary" | "warning" | "success" | "error";
+const CATEGORY_LABEL: Record<string, string> = {
+  video: "Video",
+  archives: "Archive",
+  software: "App",
+  documents: "Document",
+  audio: "Audio",
+  other: "File",
+};
 
-function toneOf(s: DownloadStatus): Tone {
-  switch (s) {
-    case "downloading":
-    case "probing":
-    case "merging":
-      return "primary";
-    case "completed":
-      return "success";
-    case "error":
-    case "cancelled":
-      return "error";
-    default:
-      return "warning";
-  }
+function formatDate(iso?: string | null): string {
+  if (!iso) return "Today";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Today";
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}/${mm}/${dd}`;
 }
 
-const BADGE: Record<Tone, string> = {
-  primary: "bg-primary-container border-primary text-on-primary-container",
-  warning: "bg-warning-container border-warning text-on-warning-container",
-  success: "bg-success-container border-success text-on-success-container",
-  error: "bg-error-container border-error text-on-error-container",
-};
-const DOT: Record<Tone, string> = {
-  primary: "bg-primary",
-  warning: "bg-warning",
-  success: "bg-success",
-  error: "bg-error",
-};
-
-const STATUS_LABEL: Record<DownloadStatus, string> = {
-  queued: "Queued",
-  probing: "Probing",
-  downloading: "Active",
-  merging: "Merging",
-  paused: "Paused",
-  completed: "Completed",
-  error: "Failed",
-  cancelled: "Cancelled",
-};
-
-const TH = "px-3 py-2 font-label text-label-sm text-on-surface-muted uppercase";
-
-const BTN_BASE =
-  "row-action-btn w-6 h-6 inline-flex items-center justify-center border border-transparent ";
-
-interface Action {
-  key: string;
-  title: string;
-  icon: string;
-  variant: "neutral" | "primary" | "danger";
-  onClick?: () => void;
-}
-
-const TransferRow: React.FC<{
-  task: DownloadTask;
-  selected: boolean;
-  p: Props;
-}> = ({ task, selected, p }) => {
-  const tone = toneOf(task.status);
-  const isActive = task.status === "downloading";
-  const total = task.total_size ?? 0;
-  const pct =
-    task.status === "completed"
-      ? 100
-      : total > 0
-      ? Math.min(100, (task.downloaded / total) * 100)
-      : 0;
-
-  // 8-cell segmented progress bar
-  const unit = pct / 12.5;
-  const full = Math.floor(unit);
-  const frac = unit - full;
-  const cells = Array.from({ length: 8 }, (_, i) =>
-    i < full ? "full" : i === full && full < 8 && frac >= 0.3 ? "partial" : "empty"
+export const TransferTable: React.FC<Props> = ({
+  tasks,
+  selectedId,
+  checkedIds,
+  onSelect,
+  onToggleCheck,
+  onToggleAll,
+  onPause,
+  onResume,
+  onRemove,
+  onReveal,
+  onCopy,
+  onInspect,
+  totalSpeed,
+}) => {
+  const [menu, setMenu] = useState<{ x: number; y: number; task: DownloadTask } | null>(
+    null
   );
-  const fill = DOT[tone];
 
-  const pctText = pct >= 100 ? "100%" : `${pct.toFixed(1)}%`;
-  const pctCls =
-    tone === "success"
-      ? "text-success"
-      : tone === "error"
-      ? "text-error"
-      : isActive || task.status === "probing" || task.status === "merging"
-      ? "text-on-surface"
-      : task.status === "paused"
-      ? "text-on-surface-muted"
-      : "text-on-surface-subtle";
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
 
-  const sizeCls = isActive ? "text-on-surface" : "text-on-surface-muted";
-
-  let eta: React.ReactNode;
-  if (isActive && task.speed_bps > 0 && total > 0) {
-    eta = (
-      <span className="font-mono text-mono-md text-on-surface tabular-nums">
-        {formatClock(Math.ceil(Math.max(0, total - task.downloaded) / task.speed_bps))}
-      </span>
-    );
-  } else if (task.status === "completed") {
-    eta = <span className="font-mono text-mono-md text-on-surface-subtle tabular-nums">00:00</span>;
-  } else if (task.status === "error") {
-    const m = /HTTP\s*(\d{3})/i.exec(task.error ?? "");
-    eta = (
-      <span className="font-mono text-mono-md text-error tabular-nums">
-        {m ? `ERR_${m[1]}` : "ERR"}
-      </span>
-    );
-  } else {
-    eta = <span className="font-mono text-mono-md text-on-surface-subtle tabular-nums">--:--</span>;
-  }
-
-  const iconCls =
-    tone === "error"
-      ? "text-error"
-      : selected && tone === "primary"
-      ? "text-primary"
-      : "text-on-surface-muted";
-
-  // Row actions by state (existing capabilities only)
-  const folder: Action = {
-    key: "folder",
-    title: "Open Folder",
-    icon: "folder_open",
-    variant: "neutral",
-    onClick: task.status === "completed" ? () => p.onReveal(task) : undefined,
-  };
-  const copy: Action = {
-    key: "copy",
-    title: "Copy Link",
-    icon: "content_copy",
-    variant: "neutral",
-    onClick: () => p.onCopy(task),
-  };
-  const del: Action = {
-    key: "delete",
-    title: "Delete",
-    icon: "delete",
-    variant: "danger",
-    onClick: () => p.onRemove(task.id),
-  };
-  const pause: Action = {
-    key: "pause",
-    title: "Pause",
-    icon: "pause",
-    variant: "neutral",
-    onClick: () => p.onPause(task.id),
-  };
-  const resume: Action = {
-    key: "resume",
-    title: "Resume",
-    icon: "play_arrow",
-    variant: "primary",
-    onClick: () => p.onResume(task.id),
-  };
-  const retry: Action = {
-    key: "retry",
-    title: "Retry",
-    icon: "refresh",
-    variant: "primary",
-    onClick: () => p.onResume(task.id),
+  const openContextMenu = (e: React.MouseEvent, task: DownloadTask) => {
+    e.preventDefault();
+    onSelect(task.id);
+    const menuW = 224;
+    const menuH = 290;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
+    setMenu({ x: Math.max(8, x), y: Math.max(8, y), task });
   };
 
-  let actions: Action[];
-  switch (task.status) {
-    case "downloading":
-    case "probing":
-    case "queued":
-      actions = [pause, folder, copy, del];
-      break;
-    case "paused":
-      actions = [resume, folder, copy, del];
-      break;
-    case "error":
-      actions = [retry, copy, del];
-      break;
-    case "cancelled":
-      actions = [copy, del];
-      break;
-    default:
-      actions = [folder, copy, del];
-  }
-
-  const hoverBg = selected ? "hover:bg-surface-hover" : "hover:bg-surface-active";
-  const variantCls = (v: Action["variant"]) =>
-    v === "primary"
-      ? `text-primary ${hoverBg} hover:border-border`
-      : v === "danger"
-      ? "text-on-surface-muted hover:text-error hover:bg-error-container hover:border-error"
-      : `text-on-surface-muted hover:text-on-surface ${hoverBg} hover:border-border`;
+  const allChecked = tasks.length > 0 && tasks.every((t) => checkedIds.has(t.id));
 
   return (
-    <tr
-      aria-selected={selected}
-      onClick={() => p.onSelect(task.id)}
-      className={`transfer-row group border-b border-border cursor-pointer transition-colors duration-state-change ease-state-change ${
-        selected ? "bg-surface-active" : "hover:bg-surface-hover"
-      }`}
-    >
-      <td className="px-4 py-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Icon name={iconForFile(task.filename)} className={`text-base shrink-0 ${iconCls}`} />
-          <span
-            className={`font-body text-body-md truncate ${
-              selected ? "text-on-surface-active" : "text-on-surface"
-            }`}
-            title={task.filename || task.url}
+    <div className="flex flex-col h-full min-h-0 justify-between">
+      <div className="flex-1 overflow-y-auto min-h-0 px-4">
+        <table className="w-full border-separate border-spacing-y-1.5 text-left">
+          <thead className="sticky top-0 bg-canvas z-10">
+            <tr className="text-on-surface-muted font-label text-label-md">
+              <th className="w-10 py-2.5 pl-3">
+                <input
+                  type="checkbox"
+                  checked={allChecked}
+                  onChange={onToggleAll}
+                  aria-label="Select all downloads"
+                  className="w-4 h-4 rounded border-border-strong bg-surface text-primary focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                />
+              </th>
+              <th className="py-2.5 px-2 font-medium">Name</th>
+              <th className="py-2.5 px-3 font-medium w-28">Size</th>
+              <th className="py-2.5 px-3 font-medium w-40">Status</th>
+              <th className="py-2.5 px-3 font-medium w-28">Time Left</th>
+              <th className="py-2.5 pr-4 pl-3 font-medium w-36 text-right">
+                Last Modification
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {tasks.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-16 text-center text-on-surface-muted">
+                  <div className="flex flex-col items-center gap-2">
+                    <Icon name="inbox" className="text-3xl text-on-surface-subtle" />
+                    <span className="font-body text-body-md">
+                      No downloads in this view
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            ) : (
+              tasks.map((task) => {
+                const isSelected = task.id === selectedId;
+                const isChecked = checkedIds.has(task.id);
+                const percent = calcPct(task.downloaded, task.total_size);
+                const isActive =
+                  task.status === "downloading" ||
+                  task.status === "probing" ||
+                  task.status === "merging";
+                const isCompleted = task.status === "completed";
+                const isPaused = task.status === "paused";
+                const isFailed =
+                  task.status === "error" || task.status === "cancelled";
+
+                return (
+                  <tr
+                    key={task.id}
+                    onClick={() => onSelect(task.id)}
+                    onContextMenu={(e) => openContextMenu(e, task)}
+                    onDoubleClick={() => {
+                      if (isCompleted) onReveal(task);
+                      else if (isActive) onPause(task.id);
+                      else if (isPaused) onResume(task.id);
+                    }}
+                    className={`group cursor-pointer transition-colors ${
+                      isSelected
+                        ? "bg-surface-hover"
+                        : "hover:bg-surface/70"
+                    }`}
+                  >
+                    <td
+                      className="py-3 pl-3 rounded-l-xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => onToggleCheck(task.id)}
+                        aria-label={`Select ${task.filename}`}
+                        className="w-4 h-4 rounded border-border-strong bg-surface text-primary focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                      />
+                    </td>
+
+                    {/* Name + Category subtitle */}
+                    <td className="py-3 px-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-surface-active flex items-center justify-center shrink-0 text-on-surface-muted">
+                          <Icon name={iconForFile(task.filename)} className="text-lg" />
+                        </span>
+                        <div className="min-w-0">
+                          <div
+                            className="font-body text-body-md text-on-surface truncate max-w-[320px]"
+                            title={task.filename}
+                          >
+                            {task.filename}
+                          </div>
+                          <div className="font-label text-label-sm text-on-surface-subtle">
+                            {CATEGORY_LABEL[task.category] ?? "File"}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Size */}
+                    <td className="py-3 px-3 font-mono text-mono-md text-on-surface-muted tabular-nums">
+                      {task.total_size ? formatSize(task.total_size) : "—"}
+                    </td>
+
+                    {/* Status */}
+                    <td className="py-3 px-3">
+                      {isCompleted ? (
+                        <span className="font-body text-body-sm text-on-surface-muted">
+                          Complete
+                        </span>
+                      ) : isPaused ? (
+                        <span className="inline-flex items-center gap-1.5 font-body text-body-sm text-on-surface-muted">
+                          <Icon name="stop_circle" className="text-sm" />
+                          Paused
+                        </span>
+                      ) : isFailed ? (
+                        <span className="font-body text-body-sm text-error">
+                          {task.status === "cancelled" ? "Cancelled" : "Failed"}
+                        </span>
+                      ) : (
+                        <div className="flex flex-col gap-1 w-28">
+                          <span className="font-mono text-mono-sm text-accent tabular-nums">
+                            {percent}%
+                          </span>
+                          <div className="w-full h-1.5 rounded-full bg-surface-active overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-teal-400 via-indigo-400 to-purple-500 transition-all duration-150"
+                              style={{ width: `${Math.max(4, percent)}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Time Left */}
+                    <td className="py-3 px-3 font-mono text-mono-md text-on-surface-muted tabular-nums">
+                      {isActive && task.total_size
+                        ? formatEta(Math.max(0, task.total_size - task.downloaded), task.speed_bps)
+                        : "0 Sec"}
+                    </td>
+
+                    {/* Last Modification */}
+                    <td className="py-3 pr-4 pl-3 rounded-r-xl font-mono text-mono-md text-on-surface-muted text-right tabular-nums">
+                      {formatDate(task.created_at)}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Right-click context menu */}
+      {menu && (() => {
+        const t = menu.task;
+        const isCompleted = t.status === "completed";
+        const isActive =
+          t.status === "downloading" ||
+          t.status === "probing" ||
+          t.status === "merging";
+        const canResume =
+          t.status === "paused" || t.status === "error" || t.status === "cancelled";
+
+        const ITEM =
+          "w-full flex items-center gap-3 px-3.5 py-2 text-left text-[13px] text-on-surface hover:bg-surface-hover disabled:text-on-surface-subtle disabled:opacity-45 disabled:pointer-events-none transition-colors rounded-lg";
+
+        return (
+          <div
+            role="menu"
+            style={{ left: menu.x, top: menu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-56 bg-[#1E1E28]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-1.5 select-none"
           >
-            {task.filename || task.url}
-          </span>
-        </div>
-      </td>
-
-      <td className="px-3 py-2.5">
-        <span className={`font-mono text-mono-md tabular-nums whitespace-nowrap ${sizeCls}`}>
-          {total > 0
-            ? `${formatSize(pct >= 100 ? total : task.downloaded)} / ${formatSize(total)}`
-            : formatSize(task.downloaded)}
-        </span>
-      </td>
-
-      <td className="px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex-1 h-1 bg-surface-hover grid grid-cols-8 gap-0.5">
-            {cells.map((c, i) => (
-              <div
-                key={i}
-                className={c === "empty" ? "bg-border" : fill}
-                style={c === "partial" ? { opacity: Math.min(0.9, Math.max(0.4, frac)) } : undefined}
-              />
-            ))}
-          </div>
-          <span className={`font-mono text-mono-sm tabular-nums w-10 text-right ${pctCls}`}>
-            {pctText}
-          </span>
-        </div>
-      </td>
-
-      <td className="px-3 py-2.5 text-right">
-        {isActive ? (
-          <span className="font-mono text-mono-md text-primary tabular-nums whitespace-nowrap">
-            {formatRate(task.speed_bps)}
-          </span>
-        ) : (
-          <span className="font-mono text-mono-md text-on-surface-subtle tabular-nums">--</span>
-        )}
-      </td>
-
-      <td className="px-3 py-2.5 text-right">{eta}</td>
-
-      <td className="px-3 py-2.5">
-        <span
-          role="status"
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 border ${BADGE[tone]}`}
-        >
-          <span className={`w-1.5 h-1.5 ${DOT[tone]}`} aria-hidden="true" />
-          <span className="font-label text-label-sm uppercase">{STATUS_LABEL[task.status]}</span>
-        </span>
-      </td>
-
-      <td className="px-3 py-2.5 text-right">
-        <div
-          className={`inline-flex items-center justify-end gap-1 transition-opacity duration-state-change ease-state-change ${
-            selected
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-          }`}
-        >
-          {actions.map((a) => (
             <button
-              key={a.key}
               type="button"
-              title={a.title}
-              aria-label={a.title}
-              onClick={(e) => {
-                e.stopPropagation();
-                a.onClick?.();
+              role="menuitem"
+              disabled={!isCompleted}
+              onClick={() => {
+                onReveal(t);
+                setMenu(null);
               }}
-              className={BTN_BASE + variantCls(a.variant)}
+              className={ITEM}
             >
-              <Icon name={a.icon} className="text-sm" />
+              <Icon name="draft" className="text-[16px] text-on-surface-muted" />
+              <span>Open</span>
             </button>
-          ))}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onReveal(t);
+                setMenu(null);
+              }}
+              className={ITEM}
+            >
+              <Icon name="folder_open" className="text-[16px] text-on-surface-muted" />
+              <span>Open Folder</span>
+            </button>
+
+            <div className="my-1.5 border-t border-[#2A2A38]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onCopy?.(t);
+                setMenu(null);
+              }}
+              className={ITEM}
+            >
+              <Icon name="content_copy" className="text-[16px] text-on-surface-muted" />
+              <span>Copy Download URL</span>
+            </button>
+
+            <div className="my-1.5 border-t border-[#2A2A38]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canResume}
+              onClick={() => {
+                onResume(t.id);
+                setMenu(null);
+              }}
+              className={ITEM}
+            >
+              <Icon name="play_arrow" className="text-[16px] text-on-surface-muted" />
+              <span>Resume Download</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!isActive}
+              onClick={() => {
+                onPause(t.id);
+                setMenu(null);
+              }}
+              className={ITEM}
+            >
+              <Icon name="stop_circle" className="text-[16px] text-on-surface-muted" />
+              <span>Stop Download</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onRemove(t.id);
+                setMenu(null);
+              }}
+              className={`${ITEM} hover:text-error`}
+            >
+              <Icon name="delete" className="text-[16px] text-on-surface-muted" />
+              <span>Delete</span>
+            </button>
+
+            <div className="my-1.5 border-t border-[#2A2A38]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onInspect?.(t);
+                setMenu(null);
+              }}
+              className={ITEM}
+            >
+              <Icon name="info" className="text-[16px] text-on-surface-muted" />
+              <span>Properties</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Bottom Footer Bar */}
+      <footer className="h-11 px-7 border-t border-border/60 bg-canvas flex items-center justify-between shrink-0">
+        <label className="inline-flex items-center gap-2.5 cursor-pointer text-on-surface-muted hover:text-on-surface">
+          <input
+            type="checkbox"
+            checked={allChecked}
+            onChange={onToggleAll}
+            className="w-4 h-4 rounded border-border-strong bg-surface text-primary focus:ring-0 focus:ring-offset-0 cursor-pointer"
+          />
+          <span className="font-label text-body-sm">Select All</span>
+        </label>
+
+        <div className="flex items-center gap-4 font-mono text-mono-md text-on-surface-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <Icon name="speed" className="text-base text-accent" />
+            <span>Speed :</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-on-surface tabular-nums">
+            <Icon name="arrow_circle_down" className="text-sm text-on-surface-subtle" />
+            {formatRate(totalSpeed)}
+          </span>
         </div>
-      </td>
-    </tr>
+      </footer>
+    </div>
   );
 };
-
-export const TransferTable: React.FC<Props> = (p) => (
-  <div className="w-full">
-    <table className="w-full border-collapse text-left table-fixed">
-      <thead className="sticky top-0 z-10 bg-surface border-b border-border">
-        <tr>
-          <th scope="col" className="w-2/5 px-4 py-2 font-label text-label-sm text-on-surface-muted uppercase">
-            File Name
-          </th>
-          <th scope="col" className={`w-48 ${TH}`}>Size</th>
-          <th scope="col" className={`w-44 ${TH}`}>Progress</th>
-          <th scope="col" className={`w-28 ${TH} text-right`}>Speed</th>
-          <th scope="col" className={`w-24 ${TH} text-right`}>ETA</th>
-          <th scope="col" className={`w-28 ${TH}`}>Status</th>
-          <th scope="col" className={`w-32 ${TH} text-right`}>
-            <span className="sr-only">Actions</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {p.tasks.map((t) => (
-          <TransferRow key={t.id} task={t} selected={t.id === p.selectedId} p={p} />
-        ))}
-      </tbody>
-    </table>
-
-    {p.tasks.length === 0 && (
-      <div className="flex flex-col items-center gap-3 py-16 text-on-surface-muted">
-        <Icon name="download" className="text-[32px]" />
-        <p className="font-body text-body-md">No downloads here yet.</p>
-        <button
-          type="button"
-          onClick={p.onAdd}
-          className="inline-flex items-center gap-2 h-8 px-3 bg-primary text-on-primary font-label text-label-sm uppercase hover:opacity-90 transition-opacity duration-state-change ease-state-change"
-        >
-          <Icon name="add_link" className="text-base" /> Add download
-        </button>
-      </div>
-    )}
-  </div>
-);

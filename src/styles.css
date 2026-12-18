@@ -19,16 +19,23 @@
   display: none !important;
 }
 
-/* Kestrel: zero radius, zero shadow, hidden scrollbars */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  border-radius: 0px !important;
-  box-shadow: none !important;
+/* Custom subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-*::-webkit-scrollbar {
-  display: none;
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2e2e3d;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f52;
 }
 
 html,

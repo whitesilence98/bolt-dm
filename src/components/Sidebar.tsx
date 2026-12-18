@@ -1,6 +1,5 @@
-import React from "react";
+import React, { useState } from "react";
 import { Icon } from "./Icon";
-import { formatSize } from "../utils/format";
 
 export type CategoryKey = "video" | "archives" | "software" | "documents" | "audio";
 
@@ -26,15 +25,15 @@ interface Props {
   counts: Counts;
   driveLabel: string;
   diskSpace: { total_bytes: number; free_bytes: number } | null;
-  nightlyScheduleEnabled: boolean;
-  nightlyStart: string;
 }
 
-const ROW_ON = "bg-surface-active text-on-surface-active border-primary";
-const ROW_OFF =
-  "text-on-surface-muted hover:bg-surface-hover hover:text-on-surface border-transparent";
-const Q_BTN =
-  "w-full h-7 px-2 flex items-center justify-between text-on-surface-muted hover:bg-surface-hover hover:text-on-surface text-left transition-colors duration-state-change ease-state-change";
+const CATEGORIES: [CategoryKey, string, string][] = [
+  ["audio", "music_note", "Music"],
+  ["archives", "folder_zip", "Compressed"],
+  ["video", "videocam", "Videos"],
+  ["software", "desktop_windows", "Apps"],
+  ["documents", "description", "Documents"],
+];
 
 export const Sidebar: React.FC<Props> = ({
   view,
@@ -42,89 +41,72 @@ export const Sidebar: React.FC<Props> = ({
   counts,
   driveLabel,
   diskSpace,
-  nightlyScheduleEnabled,
-  nightlyStart,
 }) => {
-  const usedPct = diskSpace
-    ? Math.round(((diskSpace.total_bytes - diskSpace.free_bytes) / diskSpace.total_bytes) * 100)
-    : 0;
+  const [allExpanded, setAllExpanded] = useState(true);
 
-  const filter = (
-    key: Exclude<View, "settings">,
-    label: string,
-    icon: string,
-    iconTone: string,
-    count: number,
-    countCls: string,
-    badge = false
-  ) => (
-    <li key={key}>
-      <button
-        type="button"
-        onClick={() => onView(key)}
-        className={`w-full h-8 px-2 flex items-center justify-between border-l-2 text-left transition-colors duration-state-change ease-state-change ${
-          view === key ? ROW_ON : ROW_OFF
-        }`}
-      >
-        <span className="flex items-center gap-2">
-          <Icon name={icon} className={`text-sm ${iconTone}`} />
-          <span className="font-label text-label-md">{label}</span>
-        </span>
-        {badge && count > 0 ? (
-          <span
-            role="status"
-            className="inline-flex items-center justify-center px-1.5 py-0.5 bg-primary-container border border-primary text-on-primary-container"
-          >
-            <span className="font-mono text-mono-sm tabular-nums">{count}</span>
-          </span>
-        ) : (
-          <span className={`font-mono text-mono-sm tabular-nums ${countCls}`}>{count}</span>
-        )}
-      </button>
-    </li>
-  );
+  const usedPct =
+    diskSpace && diskSpace.total_bytes > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              ((diskSpace.total_bytes - diskSpace.free_bytes) /
+                diskSpace.total_bytes) *
+                100
+            )
+          )
+        )
+      : 0;
+
+  // Semi-circle arc (radius = 44, circumference = pi * 44 ≈ 138.23)
+  const arcLen = Math.PI * 44;
+  const dashOffset = arcLen * (1 - usedPct / 100);
+  const moodIcon =
+    usedPct >= 85
+      ? "sentiment_dissatisfied"
+      : usedPct >= 65
+        ? "sentiment_neutral"
+        : "sentiment_satisfied";
 
   return (
     <aside
       aria-label="Download filters"
-      className="bg-surface border-r border-border flex flex-col justify-between min-h-0"
+      className="bg-canvas border-r border-border/70 p-4 flex flex-col justify-between gap-4 min-h-0 overflow-y-auto"
     >
-      <div className="p-3 flex flex-col gap-5 overflow-y-auto">
-        {/* Status filters */}
-        <section>
-          <h2 className="px-2 mb-2 font-label text-label-sm text-on-surface-subtle uppercase">
-            Transfers
-          </h2>
-          <ul className="flex flex-col gap-0.5">
-            {filter("all", "All Downloads", "inbox", "text-primary", counts.all, "text-on-surface")}
-            {filter("active", "Active", "downloading", "text-primary", counts.active, "text-on-surface-muted", true)}
-            {filter("completed", "Completed", "check_circle", "text-success", counts.completed, "text-on-surface-muted")}
-            {filter(
-              "failed",
-              "Failed",
-              "error",
-              "text-error",
-              counts.failed,
-              counts.failed > 0 ? "text-error" : "text-on-surface-muted"
-            )}
-          </ul>
-        </section>
+      {/* Top Navigation Card */}
+      <div className="bg-surface/80 border border-border rounded-2xl p-3 flex flex-col gap-1">
+        {/* All Downloads collapsible header */}
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => onView("all")}
+            className={`flex-1 flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+              view === "all"
+                ? "bg-surface-active text-on-surface-active"
+                : "text-on-surface hover:bg-surface-hover"
+            }`}
+          >
+            <Icon name="folder_open" className="text-[17px] text-on-surface-muted" />
+            <span className="font-label text-[13px] font-medium">All Downloads</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAllExpanded((v) => !v)}
+            aria-label={allExpanded ? "Collapse categories" : "Expand categories"}
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
+          >
+            <Icon
+              name={allExpanded ? "expand_less" : "expand_more"}
+              className="text-base"
+            />
+          </button>
+        </div>
 
-        {/* Categories */}
-        <section className="border-t border-border pt-4">
-          <h2 className="px-2 mb-2 font-label text-label-sm text-on-surface-subtle uppercase">
-            Categories
-          </h2>
-          <ul className="flex flex-col gap-0.5">
-            {(
-              [
-                ["video", "movie", "Video"],
-                ["archives", "folder_zip", "Archives"],
-                ["software", "terminal", "Software"],
-                ["documents", "description", "Documents"],
-                ["audio", "audio_file", "Audio"],
-              ] as [CategoryKey, string, string][]
-            ).map(([key, icon, label]) => {
+        {/* Nested categories */}
+        {allExpanded && (
+          <ul className="pl-5 flex flex-col gap-0.5 mt-0.5 mb-1.5">
+            {CATEGORIES.map(([key, icon, label]) => {
               const active = view === `cat:${key}`;
               const count = counts.categories[key];
               return (
@@ -132,16 +114,18 @@ export const Sidebar: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => onView(`cat:${key}`)}
-                    className={`w-full h-7 px-2 flex items-center justify-between border-l-2 text-left transition-colors duration-state-change ease-state-change ${
-                      active ? ROW_ON : ROW_OFF
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors ${
+                      active
+                        ? "bg-surface-active text-on-surface-active"
+                        : "text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
                     }`}
                   >
-                    <span className="flex items-center gap-2">
-                      <Icon name={icon} className={`text-sm ${active ? "text-primary" : ""}`} />
-                      <span className="font-label text-label-md">{label}</span>
+                    <span className="flex items-center gap-2.5">
+                      <Icon name={icon} className="text-[15px]" />
+                      <span className="font-label text-[12.5px]">{label}</span>
                     </span>
                     {count > 0 && (
-                      <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
+                      <span className="font-mono text-[11px] text-on-surface-subtle tabular-nums">
                         {count}
                       </span>
                     )}
@@ -150,46 +134,159 @@ export const Sidebar: React.FC<Props> = ({
               );
             })}
           </ul>
-        </section>
-      </div>
+        )}
 
-      {/* Storage footer */}
-      <footer className="p-3 border-t border-border bg-canvas flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-col min-w-0">
-            <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-              {diskSpace ? formatSize(diskSpace.free_bytes) : "--"} free on {driveLabel}
-            </span>
-            <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-              {diskSpace
-                ? `${formatSize(diskSpace.total_bytes - diskSpace.free_bytes)} / ${formatSize(diskSpace.total_bytes)} used`
-                : "-- / -- used"}
-            </span>
-          </div>
+        {/* In Progress */}
+        <button
+          type="button"
+          onClick={() => onView("active")}
+          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors ${
+            view === "active"
+              ? "bg-surface-active text-on-surface-active"
+              : "text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Icon name="folder_special" className="text-[17px]" />
+            <span className="font-label text-[13px] font-medium">In Progress</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            {counts.active > 0 && (
+              <span className="font-mono text-[11px] text-accent tabular-nums">
+                {counts.active}
+              </span>
+            )}
+            <Icon name="expand_more" className="text-sm text-on-surface-subtle" />
+          </span>
+        </button>
+
+        {/* Completed */}
+        <button
+          type="button"
+          onClick={() => onView("completed")}
+          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors ${
+            view === "completed"
+              ? "bg-surface-active text-on-surface-active"
+              : "text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Icon name="folder_copy" className="text-[17px]" />
+            <span className="font-label text-[13px] font-medium">Completed</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            {counts.completed > 0 && (
+              <span className="font-mono text-[11px] text-on-surface-subtle tabular-nums">
+                {counts.completed}
+              </span>
+            )}
+            <Icon name="expand_more" className="text-sm text-on-surface-subtle" />
+          </span>
+        </button>
+
+        {/* Failed */}
+        {counts.failed > 0 && (
           <button
             type="button"
-            aria-label={view === "settings" ? "Settings (Active)" : "Open settings"}
-            aria-current={view === "settings" ? "page" : undefined}
-            title="Settings (Ctrl+,)"
-            onClick={() => onView("settings")}
-            className={`inline-flex items-center justify-center w-7 h-7 border transition-colors duration-state-change ease-state-change shrink-0 ${
-              view === "settings"
-                ? "bg-primary-container text-primary border-primary"
-                : "bg-surface text-on-surface-muted border-border hover:bg-surface-hover hover:text-on-surface"
+            onClick={() => onView("failed")}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors ${
+              view === "failed"
+                ? "bg-surface-active text-on-surface-active"
+                : "text-on-surface-muted hover:text-on-surface hover:bg-surface-hover"
             }`}
           >
-            <Icon name="settings" className="text-sm" />
+            <span className="flex items-center gap-2.5">
+              <Icon name="error_outline" className="text-[17px] text-error" />
+              <span className="font-label text-[13px] font-medium">Failed</span>
+            </span>
+            <span className="font-mono text-[11px] text-error tabular-nums">
+              {counts.failed}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Bottom Disk Space Card */}
+      <div className="bg-surface/90 border border-border rounded-2xl p-4 flex flex-col items-center gap-3 shrink-0">
+        <div className="w-full flex items-center justify-between">
+          <span className="flex items-center gap-2 text-on-surface">
+            <Icon name="dns" className="text-base text-on-surface-muted" />
+            <span className="font-label text-[13px] font-medium">Disk Space</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onView("settings")}
+            title="Storage settings"
+            aria-label="Storage settings"
+            className="text-on-surface-muted hover:text-on-surface"
+          >
+            <Icon name="more_horiz" className="text-base" />
           </button>
         </div>
-        <div className="w-full h-1 bg-surface-hover border border-border overflow-hidden">
-          <div
-            className={`h-full ${
-              usedPct >= 95 ? "bg-error" : usedPct >= 85 ? "bg-warning" : "bg-on-surface-muted"
-            }`}
-            style={{ width: `${usedPct}%` }}
-          />
+
+        {/* Semi-circular glowing curve gauge with centered mood icon */}
+        <div className="relative flex flex-col items-center w-full pt-1">
+          <svg viewBox="0 0 120 66" className="w-36 h-[74px] overflow-visible">
+            <defs>
+              <linearGradient id="diskGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#2DD4BF" />
+                <stop offset="50%" stopColor="#6366F1" />
+                <stop offset="100%" stopColor="#EC4899" />
+              </linearGradient>
+            </defs>
+            {/* Background track */}
+            <path
+              d="M 16 58 A 44 44 0 0 1 104 58"
+              fill="none"
+              stroke="#262633"
+              strokeWidth="11"
+              strokeLinecap="round"
+            />
+            {/* Active gradient curve */}
+            <path
+              d="M 16 58 A 44 44 0 0 1 104 58"
+              fill="none"
+              stroke="url(#diskGaugeGrad)"
+              strokeWidth="11"
+              strokeLinecap="round"
+              strokeDasharray={arcLen}
+              strokeDashoffset={dashOffset}
+            />
+          </svg>
+
+          {/* Centered mood face inside the curve */}
+          <div className="absolute bottom-2 flex items-center justify-center">
+            <span className="w-7 h-7 rounded-full bg-amber-400/20 flex items-center justify-center">
+              <Icon name={moodIcon} className="text-[22px] text-amber-400" />
+            </span>
+          </div>
+
+          <div className="w-full flex items-center justify-between px-4 -mt-1 text-[10px] font-mono text-on-surface-subtle">
+            <span>0%</span>
+            <span>100%</span>
+          </div>
         </div>
-      </footer>
+
+        <div className="text-center -mt-1">
+          <div className="font-mono text-[18px] font-semibold text-on-surface tabular-nums">
+            {diskSpace ? `${usedPct}%` : "—"}
+          </div>
+          <div
+            className="font-mono text-[11px] text-on-surface-muted truncate max-w-[180px]"
+            title={driveLabel}
+          >
+            {driveLabel}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onView("settings")}
+          className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#2DD4BF] via-[#6366F1] to-[#A855F7] text-white font-label text-[13px] font-medium hover:opacity-90 transition-opacity shadow-[0_4px_20px_rgba(139,92,246,0.28)]"
+        >
+          Storage Settings
+        </button>
+      </div>
     </aside>
   );
 };

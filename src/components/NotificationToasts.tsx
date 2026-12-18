@@ -16,10 +16,10 @@ interface Props {
 }
 
 const BORDER_BY_TONE: Record<NotificationTone, string> = {
-  primary: "border-primary",
-  success: "border-border",
-  error: "border-error",
-  warning: "border-border",
+  primary: "border-primary/60",
+  success: "border-success/50",
+  error: "border-error/60",
+  warning: "border-warning/50",
 };
 
 const DOT_BY_TONE: Record<NotificationTone, string> = {
@@ -37,15 +37,16 @@ const BADGE_BY_TONE: Record<NotificationTone, string> = {
 };
 
 const ACTION_BTN_CLASS: Record<NotificationAction["variant"], string> = {
-  primary: "h-6 px-2 bg-primary text-on-primary border border-primary font-label text-label-sm hover:opacity-90",
+  primary:
+    "h-7 px-3 rounded-lg bg-gradient-to-r from-[#2DD4BF] via-[#6366F1] to-[#A855F7] text-white font-label text-label-sm hover:opacity-90 transition-opacity",
   success:
-    "h-6 px-2 bg-success-container text-on-success-container border border-success font-label text-label-sm hover:opacity-90",
+    "h-7 px-3 rounded-lg bg-success-container text-on-success-container border border-success/50 font-label text-label-sm hover:opacity-90",
   error:
-    "h-6 px-2 bg-error-container text-on-error-container border border-error font-label text-label-sm hover:opacity-90",
+    "h-7 px-3 rounded-lg bg-error-container text-on-error-container border border-error/50 font-label text-label-sm hover:opacity-90",
   warning:
-    "h-6 px-2 bg-warning-container text-on-warning-container border border-warning font-label text-label-sm hover:opacity-90",
+    "h-7 px-3 rounded-lg bg-warning-container text-on-warning-container border border-warning/50 font-label text-label-sm hover:opacity-90",
   secondary:
-    "h-6 px-2 bg-canvas text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface font-label text-label-sm",
+    "h-7 px-3 rounded-lg bg-canvas/80 text-on-surface-muted border border-border hover:bg-surface-hover hover:text-on-surface font-label text-label-sm transition-colors",
 };
 
 export const NotificationToasts: React.FC<Props> = ({
@@ -69,11 +70,11 @@ export const NotificationToasts: React.FC<Props> = ({
       {toasts.map((toast) => (
         <article
           key={toast.id}
-          className={`pointer-events-auto bg-surface border ${BORDER_BY_TONE[toast.tone]} p-3 flex flex-col gap-2`}
+          className={`pointer-events-auto bg-[#1A1A23]/95 backdrop-blur-md border ${BORDER_BY_TONE[toast.tone]} rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] p-3.5 flex flex-col gap-2.5`}
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className={`w-2 h-2 ${DOT_BY_TONE[toast.tone]} shrink-0`} aria-hidden="true" />
+              <span className={`w-2 h-2 rounded-full ${DOT_BY_TONE[toast.tone]} shrink-0`} aria-hidden="true" />
               <span className={`font-label text-label-sm ${BADGE_BY_TONE[toast.tone]} uppercase truncate`}>
                 {toast.badge}
               </span>
@@ -85,7 +86,7 @@ export const NotificationToasts: React.FC<Props> = ({
               type="button"
               aria-label="Dismiss notification"
               onClick={() => onDismiss(toast.id)}
-              className="text-on-surface-subtle hover:text-on-surface w-5 h-5 inline-flex items-center justify-center shrink-0"
+              className="text-on-surface-subtle hover:text-on-surface hover:bg-surface-hover rounded-lg w-6 h-6 inline-flex items-center justify-center shrink-0 transition-colors"
             >
               <Icon name="close" className="text-sm" />
             </button>

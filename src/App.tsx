@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { ExitConfirmModal } from "./components/ExitConfirmModal";
+import { Icon } from "./components/Icon";
 import { Inspector } from "./components/Inspector";
 import { NotificationDrawer } from "./components/NotificationDrawer";
 import { SettingsPage } from "./components/SettingsPage";
@@ -48,9 +49,11 @@ export const App: React.FC = () => {
   const [showAdd, setShowAdd] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [omni, setOmni] = useState("");
   const [omniErr, setOmniErr] = useState(false);
+  const [search, setSearch] = useState("");
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [bridgeOk, setBridgeOk] = useState(false);
   const [history, setHistory] = useState<History>({ total: [], byId: {} });
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -165,46 +168,6 @@ export const App: React.FC = () => {
             },
             { showToast: s?.notify_on_complete ?? true, prefs }
           );
-
-          if (s?.nightly_schedule_enabled && s?.nightly_post_action !== "none") {
-            const stillActive = tasksRef.current.some(
-              (t) => t.id !== updated.id && IS_ACTIVE.includes(t.status)
-            );
-            if (!stillActive) {
-              const action = s?.nightly_post_action ?? "notify";
-              if (action === "notify") {
-                pushNotification(
-                  {
-                    category: "system",
-                    tone: "success",
-                    badge: "Nightly Queue Finished",
-                    title: "All scheduled transfers complete",
-                    meta: "Nightly Schedule",
-                    logMeta: "Nightly Schedule",
-                    actions: [],
-                  },
-                  { showToast: true, prefs: { os: s?.notify_os ?? true, sound: false } }
-                );
-              } else {
-                const label = action === "shutdown" ? "Shutting down" : "Sleeping";
-                pushNotification(
-                  {
-                    category: "system",
-                    tone: "warning",
-                    badge: "Nightly Queue Finished",
-                    title: `${label} in 30s`,
-                    meta: "Nightly Schedule \u2022 Click Cancel to stop",
-                    logMeta: "Nightly Schedule",
-                    actions: [{ label: "Cancel", type: "cancel_post_action", variant: "secondary" }],
-                  },
-                  { showToast: true, prefs: { os: s?.notify_os ?? true, sound: false } }
-                );
-                postActionTimerRef.current = setTimeout(() => {
-                  api.executePostAction(action).catch(console.error);
-                }, 30_000);
-              }
-            }
-          }
         } else if (updated.status === "error") {
           const errText = updated.error ?? "Transfer failed";
           pushNotification(
@@ -411,14 +374,18 @@ export const App: React.FC = () => {
   }, [tasks]);
 
   const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (q && !t.filename.toLowerCase().includes(q) && !t.url.toLowerCase().includes(q)) {
+        return false;
+      }
       if (view === "active") return IS_ACTIVE.includes(t.status);
       if (view === "completed") return t.status === "completed";
       if (view === "failed") return IS_FAILED.includes(t.status);
       if (view.startsWith("cat:")) return t.category === view.slice(4);
       return true;
     });
-  }, [tasks, view]);
+  }, [tasks, view, search]);
 
   const totalSpeed = useMemo(
     () =>
@@ -595,75 +562,129 @@ export const App: React.FC = () => {
     };
   }, [settings?.default_save_dir]);
 
-  // Nightly Schedule: pause/resume the queue at the configured window edges
-  useEffect(() => {
-    if (!settings?.nightly_schedule_enabled) {
-      schedulerWasInWindowRef.current = null;
-      return;
-    }
-    const start = settings.nightly_start;
-    const end = settings.nightly_end;
-
-    const check = () => {
-      const inWindow = isWithinWindow(start, end, new Date());
-      const was = schedulerWasInWindowRef.current;
-      schedulerWasInWindowRef.current = inWindow;
-
-      if (was === null) return; // first tick: just record state, don't act
-
-      if (!inWindow && was) {
-        const ids = tasksRef.current
-          .filter((t) => IS_ACTIVE.includes(t.status) || t.status === "queued")
-          .map((t) => t.id);
-        ids.forEach((id) => api.pauseDownload(id).catch(console.error));
-        schedulerPausedIdsRef.current = new Set(ids);
-      } else if (inWindow && !was) {
-        schedulerPausedIdsRef.current.forEach((id) => api.resumeDownload(id).catch(console.error));
-        schedulerPausedIdsRef.current.clear();
-      }
-    };
-
-    check();
-    const timer = setInterval(check, 30_000);
-    return () => clearInterval(timer);
-  }, [settings?.nightly_schedule_enabled, settings?.nightly_start, settings?.nightly_end]);
-
   return (
     <div className="h-screen flex flex-col bg-canvas text-on-canvas select-none">
       <TopBar
         appName={APP_NAME}
-        url={omni}
-        urlError={omniErr}
-        onUrlChange={(v) => {
-          setOmni(v);
-          setOmniErr(false);
-        }}
-        onSubmit={submitOmnibar}
-        inputRef={omniRef}
-        limitLabel={limitLabel}
+        search={search}
+        onSearchChange={setSearch}
+        onNewDownload={() => setShowAdd(true)}
+        onShowAll={() => setView("all")}
         onOpenSettings={() => setView("settings")}
-        totalSpeed={totalSpeed}
-        speedHistory={history.total}
-        bridgeOk={bridgeOk}
-        onResumeAll={resumeAll}
-        onPauseAll={() => api.pauseAllDownloads().catch(console.error)}
         unreadNotifications={unreadCount}
         notificationsOpen={drawerOpen}
         onToggleNotifications={() => setDrawerOpen((o) => !o)}
       />
 
-      <div className="flex-1 grid min-h-0" style={{ gridTemplateColumns: "220px 1fr" }}>
+      <div className="flex-1 grid min-h-0" style={{ gridTemplateColumns: "256px 1fr" }}>
         <Sidebar
           view={view}
           onView={setView}
           counts={counts}
           driveLabel={driveLabel}
           diskSpace={diskSpace}
-          nightlyScheduleEnabled={settings?.nightly_schedule_enabled ?? false}
-          nightlyStart={settings?.nightly_start ?? "02:00"}
         />
 
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
+          {view !== "settings" && (
+            <div className="px-5 py-3 border-b border-border/70 flex items-center justify-between gap-4 shrink-0">
+              <form
+                className="flex items-center flex-1 min-w-[240px] max-w-[320px]"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitOmnibar();
+                }}
+              >
+                <label
+                  className={`flex items-center h-11 w-full bg-surface border rounded-xl pl-3.5 pr-1.5 gap-2.5 focus-within:border-primary/80 transition-colors ${
+                    omniErr ? "border-error" : "border-border"
+                  }`}
+                >
+                  <Icon name="add_link" className="text-lg text-on-surface-muted shrink-0" />
+                  <input
+                    ref={omniRef}
+                    type="text"
+                    inputMode="url"
+                    value={omni}
+                    onChange={(e) => {
+                      setOmni(e.target.value);
+                      setOmniErr(false);
+                    }}
+                    placeholder="Add Url"
+                    aria-label="Add Url"
+                    className="w-full h-full bg-transparent border-none p-0 text-[13px] text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:ring-0"
+                  />
+                  <button
+                    type="submit"
+                    title="Add Download"
+                    aria-label="Add Download"
+                    className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2DD4BF] via-[#6366F1] to-[#A855F7] text-white flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity shadow-[0_2px_12px_rgba(139,92,246,0.4)]"
+                  >
+                    <Icon name="cloud_download" className="text-[16px]" />
+                  </button>
+                </label>
+              </form>
+
+              <nav aria-label="Download actions" className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (checkedIds.size > 0) {
+                      checkedIds.forEach((id) => api.resumeDownload(id).catch(console.error));
+                    } else {
+                      resumeAll();
+                    }
+                  }}
+                  className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                >
+                  <Icon name="play_arrow" className="text-lg" />
+                  <span className="font-label text-[11px]">Resume</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={checkedIds.size === 0}
+                  onClick={() => {
+                    checkedIds.forEach((id) => api.pauseDownload(id).catch(console.error));
+                  }}
+                  className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                >
+                  <Icon name="stop" className="text-lg" />
+                  <span className="font-label text-[11px]">Stop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => api.pauseAllDownloads().catch(console.error)}
+                  className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                >
+                  <Icon name="pause_circle" className="text-lg" />
+                  <span className="font-label text-[11px]">Stop All</span>
+                </button>
+
+                <div className="h-7 w-px bg-border mx-1.5" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  disabled={checkedIds.size === 0}
+                  onClick={() => {
+                    checkedIds.forEach((id) => handleRemove(id));
+                    setCheckedIds(new Set());
+                  }}
+                  className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-error hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                >
+                  <Icon name="delete" className="text-lg" />
+                  <span className="font-label text-[11px]">Delete</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView("settings")}
+                  className="flex flex-col items-center justify-center gap-1 px-3 py-1.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                >
+                  <Icon name="settings" className="text-lg" />
+                  <span className="font-label text-[11px]">Options</span>
+                </button>
+              </nav>
+            </div>
+          )}
           {view === "settings" ? (
             settings && (
               <SettingsPage
@@ -679,7 +700,23 @@ export const App: React.FC = () => {
                 <TransferTable
                   tasks={filtered}
                   selectedId={selectedTask?.id ?? null}
+                  checkedIds={checkedIds}
                   onSelect={setSelectedId}
+                  onToggleCheck={(id) =>
+                    setCheckedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  onToggleAll={() =>
+                    setCheckedIds((prev) =>
+                      filtered.length > 0 && filtered.every((t) => prev.has(t.id))
+                        ? new Set()
+                        : new Set(filtered.map((t) => t.id))
+                    )
+                  }
                   onPause={(id) => api.pauseDownload(id).catch(console.error)}
                   onResume={(id) => api.resumeDownload(id).catch(console.error)}
                   onRemove={handleRemove}
@@ -687,7 +724,11 @@ export const App: React.FC = () => {
                     api.revealFile(`${t.save_dir}\\${t.filename}`).catch(console.error)
                   }
                   onCopy={(t) => navigator.clipboard.writeText(t.url).catch(console.error)}
-                  onAdd={() => setShowAdd(true)}
+                  onInspect={(t) => {
+                    setSelectedId(t.id);
+                    setInspectorOpen(true);
+                  }}
+                  totalSpeed={totalSpeed}
                 />
               </section>
               <Inspector

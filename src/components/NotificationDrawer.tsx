@@ -66,20 +66,20 @@ export const NotificationDrawer: React.FC<Props> = ({
   return (
     <>
       <div
-        className="fixed inset-0 top-12 z-30 bg-canvas/40"
+        className="fixed inset-0 top-[88px] z-30 bg-canvas/50 backdrop-blur-[2px]"
         aria-hidden="true"
         onClick={onClose}
       />
       <section
         aria-label="Notification center event log"
-        className="fixed top-12 right-0 bottom-0 z-40 w-[440px] max-w-full bg-surface border-l border-border flex flex-col"
+        className="fixed top-[96px] right-4 bottom-4 z-40 w-[420px] max-w-[calc(100vw-2rem)] bg-[#1A1A23]/95 backdrop-blur-md border border-[#2E2E3E] rounded-2xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col"
       >
         {/* Drawer Header */}
-        <header className="h-10 px-4 bg-canvas border-b border-border flex items-center justify-between gap-2 shrink-0">
+        <header className="h-12 px-4 bg-canvas/70 border-b border-border flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
-            <Icon name="notifications" className="text-sm text-primary" />
+            <Icon name="notifications" className="text-base text-primary" />
             <h2 className="font-title text-title-md text-on-surface">Event Log</h2>
-            <span className="px-1.5 py-0.5 bg-primary-container border border-primary font-mono text-mono-sm text-on-primary-container tabular-nums">
+            <span className="px-2 py-0.5 rounded-full bg-primary-container border border-primary/50 font-mono text-mono-sm text-on-primary-container tabular-nums">
               {unreadCount}
             </span>
           </div>
